@@ -167,6 +167,8 @@ impl BotRuntime {
             Some(crate::bot::state::Dex::Cetus)
         } else if event_type.starts_with(event_types::TURBOS_PKG) {
             Some(crate::bot::state::Dex::Turbos)
+        } else if event_type.starts_with(event_types::BLUEFIN_PKG) {
+            Some(crate::bot::state::Dex::Bluefin)
         } else {
             None
         }

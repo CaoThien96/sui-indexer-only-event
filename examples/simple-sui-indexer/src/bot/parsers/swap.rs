@@ -12,7 +12,8 @@ pub fn parse_swap(
     maker: &str,
 ) -> Result<Option<ParsedSwap>> {
     let pool = parsed_json
-        .get("pool")
+        .get("pool_id")
+        .or_else(|| parsed_json.get("pool"))
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let Some(pool) = pool else {
@@ -20,13 +21,17 @@ pub fn parse_swap(
     };
 
     let (is_buy, sui_amount, token_amount) = match dex {
-        Dex::Cetus => {
-            let atob = parsed_json.get("atob").and_then(|v| v.as_bool()).unwrap_or(false);
+        Dex::Cetus | Dex::Bluefin => {
+            let a2b = parsed_json
+                .get("a2b")
+                .or_else(|| parsed_json.get("atob"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let amount_in = json_u128(parsed_json.get("amount_in"));
             let amount_out = json_u128(parsed_json.get("amount_out"));
-            let is_buy = !atob;
-            let sui_amount = if atob { amount_out } else { amount_in };
-            let token_amount = if atob { amount_in } else { amount_out };
+            let is_buy = !a2b;
+            let sui_amount = if a2b { amount_out } else { amount_in };
+            let token_amount = if a2b { amount_in } else { amount_out };
             (is_buy, sui_amount, token_amount)
         }
         Dex::Turbos => {

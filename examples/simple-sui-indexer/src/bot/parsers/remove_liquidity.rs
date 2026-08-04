@@ -17,7 +17,8 @@ pub async fn parse_remove_liquidity(
     parsed_json: &Value,
 ) -> Result<Option<RemoveLiquidityEvent>> {
     let pool = parsed_json
-        .get("pool")
+        .get("pool_id")
+        .or_else(|| parsed_json.get("pool"))
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let Some(pool) = pool else {

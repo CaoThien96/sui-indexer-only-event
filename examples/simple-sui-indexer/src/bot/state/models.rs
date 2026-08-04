@@ -34,6 +34,7 @@ impl TokenStatus {
 pub enum Dex {
     Cetus,
     Turbos,
+    Bluefin,
 }
 
 impl Dex {
@@ -41,6 +42,7 @@ impl Dex {
         match self {
             Self::Cetus => "CETUS",
             Self::Turbos => "TURBOS",
+            Self::Bluefin => "BLUEFIN",
         }
     }
 
@@ -48,6 +50,7 @@ impl Dex {
         match value {
             "CETUS" => Some(Self::Cetus),
             "TURBOS" => Some(Self::Turbos),
+            "BLUEFIN" => Some(Self::Bluefin),
             _ => None,
         }
     }

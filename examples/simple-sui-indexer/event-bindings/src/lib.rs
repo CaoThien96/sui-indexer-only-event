@@ -4,8 +4,9 @@
 //! Patched move-binding: `../vendor/move-binding` (updated GraphQL URL).
 //!
 //! Event coverage follows **mainnet on-chain package** layouts (via GraphQL), aligned with
-//! `docs/contracts/cetus-contracts-main/` and `docs/contracts/turbos-sui-move-interface-main/`
-//! where the deployed package matches the local interface.
+//! `docs/contracts/cetus-contracts-main/`, `docs/contracts/turbos-sui-move-interface-main/`,
+//! and `docs/contracts/bluefin-spot-contract-interface-main/` where the deployed package
+//! matches the local interface.
 
 mod parsed_json;
 
@@ -47,6 +48,19 @@ move_contract! {
     linkage = "0x2=sui"
 }
 
+// Bluefin Spot — package 0x3492… (events + pool; I32/I128 via integer_mate).
+// Use modules + module_structs: Bluefin event names mostly do not end in `Event`,
+// so event_modules (EmitMode::EventStructs) would only emit *Event suffixes.
+// `pool::SwapResult` is emitted on-chain (copy+drop) in addition to `events::*`.
+move_contract! {
+    alias = "pkg_3492",
+    package = "0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267",
+    network = "mainnet",
+    modules = "events,pool",
+    emit_mode = "module_structs",
+    linkage = "0x2=sui,0xdfaadf86be9af246900d1e3f3b996cf549e7948e662a9977bdd7646d8fa3a778=integer_mate,0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57=integer_mate"
+}
+
 use anyhow::{Result, bail};
 use serde_json::Value;
 
@@ -54,6 +68,8 @@ const CETUS_PKG: &str =
     "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb";
 const TURBOS_PKG: &str =
     "0x91bfbc386a41afcfd9b2533058d7e915a1d3829089cc268ff4333d54d6339ca1";
+const BLUEFIN_PKG: &str =
+    "0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267";
 
 macro_rules! decode_arm {
     ($bcs:expr, $ty:ty) => {{
@@ -156,6 +172,25 @@ pub fn decode_parsed_json(event_type: &str, bcs: &[u8]) -> Result<Value> {
         position_nft::MintNFTEvent,
     });
 
+    decode_pkg_events!(event_type, bcs, pkg_3492, "0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267", {
+        // events — structs present on origin package 0x3492 (mainnet)
+        events::AdminCapTransferred,
+        events::ProtocolFeeCapTransferred,
+        events::PoolCreated,
+        events::PositionOpened,
+        events::PositionClosed,
+        events::AssetSwap,
+        events::FlashSwap,
+        events::ProtocolFeeCollected,
+        events::UserFeeCollected,
+        events::UserRewardCollected,
+        events::LiquidityProvided,
+        events::LiquidityRemoved,
+        events::UpdatePoolRewardEmissionEvent,
+        // pool — SwapResult is emitted as an event (hot path)
+        pool::SwapResult,
+    });
+
     bail!("no static binding for event type: {event_type}")
 }
 
@@ -166,6 +201,12 @@ mod tests {
     const CETUS_SWAP_BCS: &str = "00440e5e3b13b8220c5c338bb5a4291cab5c58064eaf3654c77f3e9aed5147689c000000000000000000000000000000000000000000000000000000000000000000f9cc2f3c0000006d76b10a00000000000000000000000040cbd01e000000003177cdee010000009ffe799f2475000097577ecc93beb5ea2500000000000000962cd524d50bebec25000000000000000100000000000000";
 
     const TURBOS_SWAP_BCS: &str = "5eb2dfcdd1b15d2021328258f6d5ec081e9a0cdcfa9e13a0eaeb9b5f7505ca78788a9ada3f7ee01cb93352878d84e68dce92a3ebcdd418f7dde34ccba262db6bf3ab2d9309000000aa4eb301000000008ae2192ed90400000000000000000000f9e3fefffde3feff9fb818799e89c006000000000000000062c034020000000049815a07000000000101";
+
+    // Base64 from suix_queryEvents MoveEventType AssetSwap (mainnet), converted to hex.
+    const BLUEFIN_ASSET_SWAP_BCS: &str = "11dbeb991fea4b2c7efcba4b6b21cbecd3f94be99ec8c9205839eaf03356d35800354f1800000000005e8f96760000000047021b8b77140000a04319be00000000a000000000000000d2f4140c910100000000000000000000d2f4140c9101000000000000000000009a1fea1a05603e0700000000000000003969aa28896f3e07000000000000000078e9feff0004b69a00000000000000000000000000";
+
+    // From suix_queryEvents MoveEventType pool::SwapResult (mainnet).
+    const BLUEFIN_SWAP_RESULT_BCS: &str = "00014c1f8b0c0000000010650e0400000000c38080af2b000000583fe7b50700e9000000000000000000b4c1020000000000ae0b010000000000e8a912aa48cc0b070000000000000000e52185e3d3d70b0700000000000000004ee7feff016a8215c7e2bb000000000000000000006a8215c7e2bb000000000000000000000100000000000000014fe7feff01e8a912aa48cc0b0700000000000000003a1743765bdc0b070000000000000000daec780800000000c38080af2b000000b4c102000000000010650e0400000000";
 
     fn hex_to_bytes(hex: &str) -> Vec<u8> {
         (0..hex.len())
@@ -197,5 +238,31 @@ mod tests {
         assert_eq!(parsed["a_to_b"], true);
         assert_eq!(parsed["amount_a"], "41123949555");
         assert_eq!(parsed["fee_amount"], "123371849");
+    }
+
+    #[test]
+    fn decode_bluefin_asset_swap_event_from_rpc_bcs() {
+        let event_type = format!("{BLUEFIN_PKG}::events::AssetSwap");
+        let parsed = decode_parsed_json(&event_type, &hex_to_bytes(BLUEFIN_ASSET_SWAP_BCS)).unwrap();
+        assert_eq!(parsed["a2b"], false);
+        assert_eq!(parsed["amount_in"], "1593141");
+        assert_eq!(
+            parsed["pool_id"],
+            "0x11dbeb991fea4b2c7efcba4b6b21cbecd3f94be99ec8c9205839eaf03356d358"
+        );
+        assert_eq!(parsed["fee"], "160");
+    }
+
+    #[test]
+    fn decode_bluefin_pool_swap_result_from_rpc_bcs() {
+        let event_type = format!("{BLUEFIN_PKG}::pool::SwapResult");
+        let parsed =
+            decode_parsed_json(&event_type, &hex_to_bytes(BLUEFIN_SWAP_RESULT_BCS)).unwrap();
+        assert_eq!(parsed["a2b"], false);
+        assert_eq!(parsed["by_amount_in"], true);
+        assert_eq!(parsed["amount_specified"], "210444108");
+        assert_eq!(parsed["amount_calculated"], "187628028099");
+        assert_eq!(parsed["fee_amount"], "180660");
+        assert_eq!(parsed["steps"], "1");
     }
 }

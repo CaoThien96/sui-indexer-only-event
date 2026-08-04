@@ -1,0 +1,1 @@
+ALTER TYPE bot_dex ADD VALUE 'BLUEFIN';

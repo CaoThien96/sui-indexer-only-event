@@ -26,7 +26,7 @@ const EPositionAlreadyStored: vector<u8> = b"vault already holds an LP position 
 const EWrongPackageVersion: vector<u8> = b"vault package_version does not match this package build; upgrade indexer and call sync_package_version";
 
 /// Bump on each release that must block older published package IDs.
-const PACKAGE_VERSION: u64 = 1;
+const PACKAGE_VERSION: u64 = 2;
 
 // === Objects ===
 

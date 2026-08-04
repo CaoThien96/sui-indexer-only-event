@@ -90,6 +90,31 @@ pub async fn run_indexer() -> Result<()> {
     metrics_config::apply_metrics_env(&mut args);
     metrics_config::log_metrics_endpoint(&args);
 
+    let streaming_url = args.client_args.streaming.streaming_url.as_ref().map(|u| {
+        format!(
+            "{}://{}{}",
+            u.scheme().map(|s| s.as_str()).unwrap_or("https"),
+            u.host().unwrap_or(""),
+            if u.path().is_empty() || u.path() == "/" {
+                ""
+            } else {
+                u.path()
+            }
+        )
+    });
+    let has_streaming_bearer = args
+        .client_args
+        .streaming
+        .streaming_auth_bearer
+        .as_ref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    info!(
+        ?streaming_url,
+        has_streaming_bearer,
+        "Streaming client config (Bearer value never logged)"
+    );
+
     info!("Parsed CLI arguments and initialized runtime");
     let event_type_prefixes = parse_event_type_prefixes()?;
     info!(

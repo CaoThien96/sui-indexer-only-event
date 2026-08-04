@@ -64,14 +64,28 @@ EVENT_TYPE_PREFIXES=0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a356
 |------|-------|
 | Package (mainnet) | `0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267` |
 | Contracts path | `docs/contracts/bluefin-spot-contract-interface-main/` |
+| Decode crate (prod) | `crates/event-bindings` — ⬜ |
+| Spike reference | `examples/simple-sui-indexer/event-bindings/` (`pkg_3492`, `events::*`) 🔬 |
 | Sample event | `events::AssetSwap` — see [events.md](../events.md) |
 
-| Event | Index | Decode | Kafka |
-|-------|-------|--------|-------|
-| `events::AssetSwap` | ⬜ | ⬜ | ⬜ |
-| Pool creation event | ⬜ | ⬜ | ⬜ |
+| Event | Spike | Prod decode | Prod Kafka |
+|-------|-------|-------------|------------|
+| `events::AssetSwap` | 🔬 | ⬜ | ⬜ |
+| `events::FlashSwap` | 🔬 | ⬜ | ⬜ |
+| `events::PoolCreated` | 🔬 | ⬜ | ⬜ |
+| `events::LiquidityProvided` | 🔬 | ⬜ | ⬜ |
+| `events::LiquidityRemoved` | 🔬 | ⬜ | ⬜ |
+| `events::PositionOpened` / `PositionClosed` | 🔬 | ⬜ | ⬜ |
+| `events::UserFeeCollected` / `ProtocolFeeCollected` / `UserRewardCollected` | 🔬 | ⬜ | ⬜ |
+| `events::UpdatePoolRewardEmissionEvent` | 🔬 | ⬜ | ⬜ |
+| `events::AdminCapTransferred` / `ProtocolFeeCapTransferred` | 🔬 | ⬜ | ⬜ |
 
-**Phase 1 Week 3 deliverable.**
+Origin package `0x3492…` defines the structs above (live event types use this package ID). Newer admin/config events live on upgrade package `0xd075…` and are out of scope for this prefix.
+
+**Env prefix example:**
+```
+EVENT_TYPE_PREFIXES=...,0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267::
+```
 
 ---
 

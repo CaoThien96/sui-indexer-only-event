@@ -544,10 +544,18 @@ export RUST_LOG=info
 export LOG_EVERY_N_CHECKPOINTS=100
 
 # Option A: run release binary (recommended after cargo build --release)
+# GCS-only (reliable). Omit streaming unless you have a tip-accurate authenticated gRPC host.
 nohup stdbuf -eL ./target/release/simple-sui-indexer \
   --remote-store-url https://checkpoints.mainnet.sui.io \
-  --streaming-url https://fullnode.mainnet.sui.io:443 \
   > indexer.log 2>&1 &
+
+# Alchemy gRPC streaming (vendored framework + Bearer). Put key in .env as STREAMING_AUTH_BEARER.
+# Do NOT use https://…alchemy.com/v2/<key> — that is JSON-RPC, not gRPC.
+#   STREAMING_AUTH_BEARER=alch_...
+# nohup stdbuf -eL ./target/release/simple-sui-indexer \
+#   --remote-store-url https://checkpoints.mainnet.sui.io \
+#   --streaming-url https://sui-mainnet.g.alchemy.com:443 \
+#   > indexer.log 2>&1 &
 
 echo $! > indexer.pid
 echo "Started PID $(cat indexer.pid), logging to indexer.log"
@@ -557,7 +565,6 @@ echo "Started PID $(cat indexer.pid), logging to indexer.log"
 # Option B: cargo run --release (builds + runs, slower startup)
 nohup stdbuf -eL cargo run --release -- \
   --remote-store-url https://checkpoints.mainnet.sui.io \
-  --streaming-url https://fullnode.mainnet.sui.io:443 \
   > indexer.log 2>&1 &
 
 echo $! > indexer.pid
@@ -568,7 +575,6 @@ echo $! > indexer.pid
 ```bash
 nohup ./target/release/simple-sui-indexer \
   --remote-store-url https://checkpoints.mainnet.sui.io \
-  --streaming-url https://fullnode.mainnet.sui.io:443 \
   --first-checkpoint 284237164 \
   > indexer.log 2>&1 &
 

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use crate::bot::state::Dex;
@@ -19,8 +19,9 @@ pub async fn parse_create_pool(
     parsed_json: &Value,
 ) -> Result<Option<CreatePoolEvent>> {
     let pool = match dex {
-        Dex::Cetus => parsed_json
+        Dex::Cetus | Dex::Bluefin => parsed_json
             .get("pool_id")
+            .or_else(|| parsed_json.get("id"))
             .or_else(|| parsed_json.get("pool"))
             .and_then(|v| v.as_str())
             .map(str::to_string),
@@ -34,16 +35,18 @@ pub async fn parse_create_pool(
         return Ok(None);
     };
 
-    let token = if dex == Dex::Cetus {
-        let coin_a = parsed_json
-            .get("coin_type_a")
-            .and_then(|v| v.as_str());
-        let coin_b = parsed_json
-            .get("coin_type_b")
-            .and_then(|v| v.as_str());
-        pick_non_sui_token(coin_a, coin_b)
-    } else {
-        rpc.get_pool_token_type(&pool).await.ok()
+    let token = match dex {
+        Dex::Cetus => {
+            let coin_a = parsed_json.get("coin_type_a").and_then(|v| v.as_str());
+            let coin_b = parsed_json.get("coin_type_b").and_then(|v| v.as_str());
+            pick_non_sui_token(coin_a, coin_b)
+        }
+        Dex::Bluefin => {
+            let coin_a = parsed_json.get("coin_a").and_then(|v| v.as_str());
+            let coin_b = parsed_json.get("coin_b").and_then(|v| v.as_str());
+            pick_non_sui_token(coin_a, coin_b)
+        }
+        Dex::Turbos => rpc.get_pool_token_type(&pool).await.ok(),
     };
 
     let Some(token) = token else {

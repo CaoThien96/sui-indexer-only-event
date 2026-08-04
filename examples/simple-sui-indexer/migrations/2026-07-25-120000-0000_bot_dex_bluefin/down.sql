@@ -1,0 +1,1 @@
+-- Postgres cannot remove enum values safely; leave BLUEFIN in place on downgrade.

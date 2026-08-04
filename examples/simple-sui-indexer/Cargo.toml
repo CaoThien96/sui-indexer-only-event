@@ -50,8 +50,12 @@ path = "src/bin/vault_deposit.rs"
 name = "vault-withdraw"
 path = "src/bin/vault_withdraw.rs"
 
+[[bin]]
+name = "vault-scan"
+path = "src/bin/vault_scan.rs"
+
 [dependencies]
-sui-indexer-alt-framework = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
+sui-indexer-alt-framework = { path = "vendor/sui-indexer-alt-framework" }
 sui-indexer-alt-metrics = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
 prometheus = "0.14"
 event-bindings = { path = "event-bindings" }

@@ -8,7 +8,7 @@ use tracing::{error, info, warn};
 use crate::bot::config::BotRuntime;
 use crate::bot::state::{BotStateStore, Dex};
 use crate::bot::token_type::normalize_coin_type;
-use crate::dex::{cetus_lp, turbos_lp};
+use crate::dex::{bluefin_lp, cetus_lp, turbos_lp};
 use crate::dex::agg_swap::SwapMode;
 use crate::telegram_format::{
     format_add_liquidity_success, format_snip_fail_buy, format_snip_fail_lp_after_buy,
@@ -208,6 +208,17 @@ pub async fn run_snip(
         }
         Dex::Turbos => {
             turbos_lp::open_pool_position_with_lp_fixed(
+                runtime,
+                store,
+                pool,
+                symbol,
+                notify_lp_fail,
+                options.dry_run,
+            )
+            .await
+        }
+        Dex::Bluefin => {
+            bluefin_lp::open_pool_position_with_lp_fixed(
                 runtime,
                 store,
                 pool,

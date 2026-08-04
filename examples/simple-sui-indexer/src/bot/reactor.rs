@@ -77,11 +77,15 @@ impl BotReactor {
             };
 
             let result = match ctx.event_type.as_str() {
-                t if t == event_types::cetus_swap() || t == event_types::turbos_swap() => {
+                t if t == event_types::cetus_swap()
+                    || t == event_types::turbos_swap()
+                    || t == event_types::bluefin_swap() =>
+                {
                     self.handle_swap(dex, &ctx).await
                 }
                 t if t == event_types::cetus_remove_liquidity()
-                    || t == event_types::turbos_remove_liquidity() =>
+                    || t == event_types::turbos_remove_liquidity()
+                    || t == event_types::bluefin_remove_liquidity() =>
                 {
                     self.handle_remove_liquidity(dex, &ctx).await
                 }
@@ -159,10 +163,10 @@ impl BotReactor {
                     &ctx.event_type,
                 )
                 .await?;
-            let liquidity_event_type = if candidate.dex == Dex::Cetus {
-                event_types::cetus_add_liquidity()
-            } else {
-                event_types::turbos_mint_liquidity()
+            let liquidity_event_type = match candidate.dex {
+                Dex::Cetus => event_types::cetus_add_liquidity(),
+                Dex::Turbos => event_types::turbos_mint_liquidity(),
+                Dex::Bluefin => event_types::bluefin_add_liquidity(),
             };
             self.store
                 .insert_processed_event(
@@ -237,7 +241,12 @@ impl BotReactor {
 
     async fn handle_remove_liquidity(&self, dex: Dex, ctx: &BotEventContext) -> Result<()> {
         let config = &self.runtime.config;
-        let Some(pool_id) = ctx.parsed_json.get("pool").and_then(|v| v.as_str()) else {
+        let Some(pool_id) = ctx
+            .parsed_json
+            .get("pool_id")
+            .or_else(|| ctx.parsed_json.get("pool"))
+            .and_then(|v| v.as_str())
+        else {
             return Ok(());
         };
 

@@ -28,6 +28,7 @@ pub async fn find_initial_pool_candidates(
 ) -> Result<Vec<InitialPoolCandidate>> {
     let mut out = Vec::new();
     out.extend(find_cetus_candidates(events));
+    out.extend(find_bluefin_candidates(events));
     for candidate in find_turbos_pairs(events) {
         if let Some(parsed) = parse_turbos_candidate(rpc, &candidate).await? {
             out.push(parsed);
@@ -120,6 +121,87 @@ fn find_cetus_candidates(events: &[BotEventContext]) -> Vec<InitialPoolCandidate
         }
         out.push(InitialPoolCandidate {
             dex: Dex::Cetus,
+            pool: create.pool,
+            token: create.token,
+            symbol: create.symbol,
+            reserve_sui,
+            create_event_seq: create.event_seq,
+            liquidity_event_seq: liquidity_seq,
+        });
+    }
+    out
+}
+
+fn find_bluefin_candidates(events: &[BotEventContext]) -> Vec<InitialPoolCandidate> {
+    let create_type = event_types::bluefin_create_pool();
+    let add_type = event_types::bluefin_add_liquidity();
+
+    struct BluefinCreate {
+        pool: String,
+        event_seq: usize,
+        coin_a: String,
+        coin_b: String,
+        token: String,
+        symbol: String,
+    }
+
+    let mut creates: Vec<BluefinCreate> = Vec::new();
+    let mut adds: Vec<(String, usize, u128, u128)> = Vec::new();
+
+    for event in events {
+        if event.event_type == create_type {
+            let Some(pool) = event.parsed_json.get("id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let coin_a = event
+                .parsed_json
+                .get("coin_a")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let coin_b = event
+                .parsed_json
+                .get("coin_b")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let Some(token) = pick_non_sui_token(Some(coin_a), Some(coin_b)) else {
+                continue;
+            };
+            let symbol = symbol_from_coin_type(&token);
+            creates.push(BluefinCreate {
+                pool: pool.to_string(),
+                event_seq: event.event_seq,
+                coin_a: normalize_coin_type(coin_a),
+                coin_b: normalize_coin_type(coin_b),
+                token,
+                symbol,
+            });
+        } else if event.event_type == add_type {
+            let Some(pool) = event.parsed_json.get("pool_id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let amount_a = json_u128(event.parsed_json.get("coin_a_amount"));
+            let amount_b = json_u128(event.parsed_json.get("coin_b_amount"));
+            if amount_a == 0 && amount_b == 0 {
+                continue;
+            }
+            adds.push((pool.to_string(), event.event_seq, amount_a, amount_b));
+        }
+    }
+
+    let mut out = Vec::new();
+    for create in creates {
+        let Some((_, liquidity_seq, amount_a, amount_b)) =
+            adds.iter().find(|(p, ..)| *p == create.pool).cloned()
+        else {
+            continue;
+        };
+        let reserve_sui =
+            sui_amount_from_pair(&create.coin_a, &create.coin_b, amount_a, amount_b);
+        if reserve_sui == 0 {
+            continue;
+        }
+        out.push(InitialPoolCandidate {
+            dex: Dex::Bluefin,
             pool: create.pool,
             token: create.token,
             symbol: create.symbol,
@@ -299,5 +381,34 @@ mod tests {
         let pairs = find_turbos_pairs(&events);
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].amount_b, 2_208_694);
+    }
+
+    #[test]
+    fn bluefin_create_plus_liquidity_in_same_tx() {
+        let events = vec![
+            tx_event(
+                &event_types::bluefin_create_pool(),
+                0,
+                json!({
+                    "id": "0xpool",
+                    "coin_a": "ce6159883c082ce77dfb20a19e61ad92f8f1ecd4141762178c97509ba1cd13e0::giftv4::GIFTV4",
+                    "coin_b": "0000000000000000000000000000000000000000000000000000000000000002::sui::SUI"
+                }),
+            ),
+            tx_event(
+                &event_types::bluefin_add_liquidity(),
+                1,
+                json!({
+                    "pool_id": "0xpool",
+                    "coin_a_amount": "1000000",
+                    "coin_b_amount": "5200000000"
+                }),
+            ),
+        ];
+        let candidates = find_bluefin_candidates(&events);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].reserve_sui, 5_200_000_000);
+        assert!(candidates[0].token.contains("GIFTV4"));
+        assert_eq!(candidates[0].dex, Dex::Bluefin);
     }
 }

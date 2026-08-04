@@ -399,6 +399,21 @@ impl SuiRpcClient {
         bcs::from_bytes::<u64>(&raw).context("decode u64 return")
     }
 
+    /// Run `sui_devInspectTransactionBlock` for an already-built PTB kind.
+    pub async fn dev_inspect_transaction_kind(
+        &self,
+        sender: SuiAddress,
+        tx_kind: &TransactionKind,
+    ) -> Result<Value> {
+        let tx_bytes = bcs::to_bytes(tx_kind)?;
+        let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &tx_bytes);
+        self.rpc(
+            "sui_devInspectTransactionBlock",
+            json!([sender.to_string(), b64, Value::Null, Value::Null]),
+        )
+        .await
+    }
+
     /// Simulate a PTB without submitting (no signature required).
     pub async fn dry_run_transaction(&self, tx_data: &TransactionData) -> Result<DryRunOutcome> {
         let tx_bytes = bcs::to_bytes(tx_data)?;
