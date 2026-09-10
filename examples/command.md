@@ -3,7 +3,7 @@
 Quick reference for day-to-day operations in this repo.
 
 **PostgreSQL:** watermarks + pipeline state only (`postgres://postgres:postgres@localhost:5432/sui_indexer`)  
-**ClickHouse:** all indexed events — hot SSD (≤3 days) + cold local HDD (>3 days, TTL MOVE)  
+**ClickHouse:** all indexed events — TTL **DELETE after 12 hours** (hot_cold storage policy retained; cold MOVE no longer used for retention)  
 **Project root:** `/Users/thiencao/Desktop/sui-indexer`
 
 ---
@@ -183,6 +183,9 @@ TELEGRAM_NOTIFY_COOLDOWN_SECS=300
 # MAIN_RPC=https://fullnode.mainnet.sui.io:443
 # VAULT_PATH=./vault.json
 # SELL_BUY_THRESHOLD=500000000
+# BOT_PROCESSED_EVENTS_TTL_HOURS=12
+# BOT_PROCESSED_SWAPS_TTL_DAYS=7
+# BOT_CLEANUP_INTERVAL_SECS=3600
 ```
 
 **Snip bot (integrated):** set `BOT_ENABLED=true` and copy `vault.json` from bot-snip. Events are handled in-process right after decode (no `queryEvents` poll). Migrate existing removed tokens once:
@@ -365,7 +368,7 @@ curl -s 'http://127.0.0.1:8123/?database=sui_indexer' --data \
 
 ## ClickHouse (events store)
 
-Local-only hot/cold tier: SSD hot volume (≤3 days), HDD cold volume (>3 days). TTL `MOVE` — no DELETE, no S3.
+Local-only ClickHouse with `hot_cold` storage policy. **`package_events` retention: TTL DELETE after 12 hours** (see `init/01_schema.sql`). Cold volume is unused by this TTL but disks remain configured.
 
 ### Start ClickHouse (Docker)
 
@@ -472,12 +475,38 @@ BENCH_HOT_COLD=1 ./scripts/bench-query-events-latency.sh
 
 | Tier | Target latency | Notes |
 |------|----------------|-------|
-| Hot (≤3 days) | ~ms–100ms | Bot / realtime queries |
-| Cold (>3 days) | ~100ms–few seconds | Historical backfill; local HDD |
+| Hot (≤12 hours) | ~ms–100ms | Bot / realtime queries |
+| Older than TTL | deleted | Parts expire via ClickHouse TTL DELETE |
 
 ### Retention (replaces PostgreSQL prune)
 
-**Deprecated:** `scripts/prune-package-events.*` — events are never deleted. Parts older than 3 days move to the cold HDD volume via ClickHouse TTL. Monitor cold disk usage and expand HDD as needed.
+**Deprecated:** `scripts/prune-package-events.*` — ClickHouse TTL **DELETE**s `package_events` older than **12 hours**.
+
+**Live cluster (existing installs):** init SQL only applies on first create. Apply once:
+
+```bash
+source examples/clickhouse/.env
+clickhouse client \
+  --host localhost --port 9009 \
+  --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" \
+  --multiquery < examples/clickhouse/migrations/02_package_events_ttl_12h.sql
+```
+
+Or (HTTP — must pass credentials from `clickhouse/.env`):
+
+```bash
+source examples/clickhouse/.env
+curl -sS -u "${CLICKHOUSE_USER}:${CLICKHOUSE_PASSWORD}" \
+  'http://127.0.0.1:8123/' \
+  --data-binary @examples/clickhouse/migrations/02_package_events_ttl_12h.sql
+```
+
+**Bot Postgres TTL:** with `BOT_ENABLED`, cleanup deletes `bot_processed_events` older than `BOT_PROCESSED_EVENTS_TTL_HOURS` (default **12**) and `bot_processed_swaps` older than `BOT_PROCESSED_SWAPS_TTL_DAYS` (default **7**). Interval: `BOT_CLEANUP_INTERVAL_SECS` (default **3600**). Run diesel migrations so `bot_processed_events_created_at_idx` exists:
+
+```bash
+cd examples/simple-sui-indexer
+diesel migration run
+```
 
 ---
 

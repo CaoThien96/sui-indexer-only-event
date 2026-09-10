@@ -4,7 +4,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::{debug, info};
 
-use crate::bot::cleanup::spawn_processed_swaps_cleanup;
+use crate::bot::cleanup::spawn_bot_ttl_cleanup;
 use crate::bot::config::{BotConfig, BotRuntime};
 use crate::bot::event_types;
 use crate::bot::parsers::{find_initial_pool_candidates, parse_swap};
@@ -297,9 +297,10 @@ pub async fn try_init_reactor(database_url: &str) -> Result<Option<Arc<BotReacto
         .await?
         .context("BOT_ENABLED but runtime init failed")?;
     let store = Arc::new(BotStateStore::connect(database_url).await?);
-    spawn_processed_swaps_cleanup(
+    spawn_bot_ttl_cleanup(
         Arc::clone(&store),
         runtime.config.processed_swaps_ttl_days,
+        runtime.config.processed_events_ttl_hours,
         runtime.config.cleanup_interval_secs,
     );
     Ok(Some(BotReactor::new(runtime, store)))

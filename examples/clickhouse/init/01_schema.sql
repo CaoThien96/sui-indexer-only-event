@@ -36,5 +36,5 @@ ORDER BY (
 TTL coalesce(
     toDateTime(intDiv(timestamp_ms, 1000)),
     toDateTime(inserted_at)
-) + INTERVAL 3 DAY TO VOLUME 'cold'
+) + INTERVAL 12 HOUR DELETE
 SETTINGS storage_policy = 'hot_cold';

@@ -20,6 +20,7 @@ pub struct BotConfig {
     /// `sui_executeTransactionBlock` request type for sell hot path (e.g. WaitForEffectsCert).
     pub sell_tx_request_type: String,
     pub processed_swaps_ttl_days: u32,
+    pub processed_events_ttl_hours: u32,
     pub cleanup_interval_secs: u64,
     pub blacklist_tokens: Vec<String>,
 }
@@ -58,7 +59,8 @@ impl BotConfig {
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "WaitForEffectsCert".into()),
             processed_swaps_ttl_days: env_u32("BOT_PROCESSED_SWAPS_TTL_DAYS", 7),
-            cleanup_interval_secs: env_u64("BOT_CLEANUP_INTERVAL_SECS", 86_400),
+            processed_events_ttl_hours: env_u32("BOT_PROCESSED_EVENTS_TTL_HOURS", 12),
+            cleanup_interval_secs: env_u64("BOT_CLEANUP_INTERVAL_SECS", 3_600),
             blacklist_tokens,
         }))
     }

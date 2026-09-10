@@ -82,6 +82,17 @@ impl BotStateStore {
         Ok(deleted)
     }
 
+    pub async fn delete_processed_events_older_than(&self, ttl_hours: u32) -> Result<u64> {
+        let client = self.client().await;
+        let deleted = client
+            .execute(
+                "DELETE FROM bot_processed_events WHERE created_at < NOW() - ($1::integer * INTERVAL '1 hour')",
+                &[&(ttl_hours as i32)],
+            )
+            .await?;
+        Ok(deleted)
+    }
+
     pub async fn insert_processed_swap(
         &self,
         tx_digest: &str,

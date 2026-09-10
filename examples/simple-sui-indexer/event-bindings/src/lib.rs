@@ -62,7 +62,18 @@ move_contract! {
 }
 
 use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Cetus `config::SetPackageVersion` is emitted on-chain but does not end in `Event`,
+/// so `EmitMode::EventStructs` (via `event_modules`) never codegen's it. Hand-decode instead.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CetusSetPackageVersion {
+    #[serde(serialize_with = "parsed_json::serialize_num")]
+    new_version: u64,
+    #[serde(serialize_with = "parsed_json::serialize_num")]
+    old_version: u64,
+}
 
 const CETUS_PKG: &str =
     "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb";
@@ -104,6 +115,14 @@ macro_rules! decode_pkg_events {
 
 /// Decode event BCS bytes into JSON matching fullnode `parsedJson` shape.
 pub fn decode_parsed_json(event_type: &str, bcs: &[u8]) -> Result<Value> {
+    // Hand-bound: name does not end in `Event`, so move_contract EventStructs omits it.
+    if event_type.eq_ignore_ascii_case(concat!(
+        "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb",
+        "::config::SetPackageVersion"
+    )) {
+        return decode_arm!(bcs, CetusSetPackageVersion);
+    }
+
     decode_pkg_events!(event_type, bcs, pkg_1eab, "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb", {
         // config
         config::AddFeeTierEvent,
@@ -213,6 +232,16 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn decode_cetus_set_package_version() {
+        // BCS: two u64 LE fields (new_version=2, old_version=1) — matches live bcs_len=16
+        let bcs = hex_to_bytes("02000000000000000100000000000000");
+        let event_type = format!("{CETUS_PKG}::config::SetPackageVersion");
+        let parsed = decode_parsed_json(&event_type, &bcs).unwrap();
+        assert_eq!(parsed["new_version"], "2");
+        assert_eq!(parsed["old_version"], "1");
     }
 
     #[test]
