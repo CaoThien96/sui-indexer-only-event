@@ -123,6 +123,20 @@ pub fn decode_parsed_json(event_type: &str, bcs: &[u8]) -> Result<Value> {
         return decode_arm!(bcs, CetusSetPackageVersion);
     }
 
+    // Cetus upgrade package 0xdb5c… emits LiquidityV2 events (same BCS layout as 0x1eab types).
+    decode_if_type!(
+        event_type,
+        bcs,
+        "0xdb5cd62a06c79695bfc9982eb08534706d3752fe123b48e0144f480209b3117f::pool::AddLiquidityV2Event",
+        pkg_1eab::pool::AddLiquidityV2Event
+    );
+    decode_if_type!(
+        event_type,
+        bcs,
+        "0xdb5cd62a06c79695bfc9982eb08534706d3752fe123b48e0144f480209b3117f::pool::RemoveLiquidityV2Event",
+        pkg_1eab::pool::RemoveLiquidityV2Event
+    );
+
     decode_pkg_events!(event_type, bcs, pkg_1eab, "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb", {
         // config
         config::AddFeeTierEvent,
@@ -146,6 +160,7 @@ pub fn decode_parsed_json(event_type: &str, bcs: &[u8]) -> Result<Value> {
         partner::UpdateTimeRangeEvent,
         // pool
         pool::AddLiquidityEvent,
+        pool::AddLiquidityV2Event,
         pool::AddRewarderEvent,
         pool::ClosePositionEvent,
         pool::CollectFeeEvent,
@@ -153,6 +168,7 @@ pub fn decode_parsed_json(event_type: &str, bcs: &[u8]) -> Result<Value> {
         pool::CollectRewardEvent,
         pool::OpenPositionEvent,
         pool::RemoveLiquidityEvent,
+        pool::RemoveLiquidityV2Event,
         pool::SwapEvent,
         pool::UpdateEmissionEvent,
         pool::UpdateFeeRateEvent,

@@ -171,7 +171,7 @@ Minimum `simple-sui-indexer/.env`:
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/sui_indexer
 CLICKHOUSE_URL=http://localhost:8123
 CLICKHOUSE_DATABASE=sui_indexer
-EVENT_TYPE_PREFIXES=0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::,0x91bfbc386a41afcfd9b2533058d7e915a1d3829089cc268ff4333d54d6339ca1::
+EVENT_TYPE_PREFIXES=0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::,0xdb5cd62a06c79695bfc9982eb08534706d3752fe123b48e0144f480209b3117f::,0x91bfbc386a41afcfd9b2533058d7e915a1d3829089cc268ff4333d54d6339ca1::,0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267::
 
 # Optional — Telegram alert when processor fails (missing binding, decode error, …)
 TELEGRAM_BOT_TOKEN=123456789:ABCdefGHIjklMNOpqrsTUVwxyz

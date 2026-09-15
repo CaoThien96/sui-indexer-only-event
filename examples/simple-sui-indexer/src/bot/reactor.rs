@@ -83,7 +83,7 @@ impl BotReactor {
                 {
                     self.handle_swap(dex, &ctx).await
                 }
-                t if t == event_types::cetus_remove_liquidity()
+                t if event_types::is_cetus_remove_liquidity(t)
                     || t == event_types::turbos_remove_liquidity()
                     || t == event_types::bluefin_remove_liquidity() =>
                 {
@@ -163,16 +163,11 @@ impl BotReactor {
                     &ctx.event_type,
                 )
                 .await?;
-            let liquidity_event_type = match candidate.dex {
-                Dex::Cetus => event_types::cetus_add_liquidity(),
-                Dex::Turbos => event_types::turbos_mint_liquidity(),
-                Dex::Bluefin => event_types::bluefin_add_liquidity(),
-            };
             self.store
                 .insert_processed_event(
                     &ctx.tx_digest,
                     &candidate.liquidity_event_seq.to_string(),
-                    &liquidity_event_type,
+                    &candidate.liquidity_event_type,
                 )
                 .await?;
         }

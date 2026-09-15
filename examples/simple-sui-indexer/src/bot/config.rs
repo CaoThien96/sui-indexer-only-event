@@ -165,7 +165,7 @@ impl BotRuntime {
     }
 
     pub fn dex_from_event_type(event_type: &str) -> Option<crate::bot::state::Dex> {
-        if event_type.starts_with(event_types::CETUS_PKG) {
+        if event_types::is_cetus_event_type(event_type) {
             Some(crate::bot::state::Dex::Cetus)
         } else if event_type.starts_with(event_types::TURBOS_PKG) {
             Some(crate::bot::state::Dex::Turbos)
