@@ -1,6 +1,7 @@
 pub mod agg_swap;
 pub mod bluefin_lp;
 pub mod cetus_lp;
+pub mod cetus_math;
 pub mod snip_vault;
 pub mod turbos_contract;
 pub mod turbos_lp;

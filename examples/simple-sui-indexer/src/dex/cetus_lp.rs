@@ -9,12 +9,13 @@ use crate::bot::pool_shared::persist_pool_shared_version;
 use crate::bot::state::BotStateStore;
 use crate::bot::token_type::{normalize_coin_type, parse_type_tag};
 use crate::dex::agg_swap::clock_arg;
+use crate::dex::cetus_math::{self, LP_HUMAN_TOKENS};
 use crate::telegram_format::format_add_liquidity_fail;
 
 const CETUS_GLOBAL_CONFIG: &str =
     "0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f";
 const CETUS_POOL_SCRIPT: &str =
-    "0xb2db7142fa83210a7d78d9c12ac49c043b3cbbd482224fea6e3da00aa5a5ae2d";
+    "0xae9c208cf58fd5ba36737c9ee5dcfa7f152d0fb5a5a99eebb7c881ebc2fe59e0";
 
 pub async fn open_pool_position_with_lp_fixed(
     runtime: &BotRuntime,
@@ -67,13 +68,19 @@ async fn try_open(
     let token_type = rpc.get_pool_token_type(pool).await?;
     let sui_type = "0x2::sui::SUI";
 
-    let mut ptb = ProgrammableTransactionBuilder::new();
-    let token_coin = take_coin(rpc, &mut ptb, sender, &token_type, 1_000_000_000).await?;
-    let sui_coin = take_coin(rpc, &mut ptb, sender, sui_type, 0).await?;
+    let pool_json = rpc.get_object_json(pool).await?;
+    let (tick_spacing, current_tick) = cetus_math::parse_pool_tick_state(&pool_json)?;
+    let (lower_tick, upper_tick) = cetus_math::token_only_tick_range(current_tick, tick_spacing)?;
 
-    let lower_tick: u32 = 37_680;
-    let upper_tick: u32 = 69_120;
-    let amount_a = 1_000_000_000u64;
+    let coins = rpc.get_coins(sender, &normalize_coin_type(&token_type)).await?;
+    let first = coins.first().context("no token coin for LP")?;
+    let decimals = rpc.get_coin_decimals(&normalize_coin_type(&token_type)).await?;
+    let target = cetus_math::lp_target_raw(decimals, LP_HUMAN_TOKENS)?;
+    let amount_a = cetus_math::lp_amount_from_balance(first.balance, target)?;
+
+    let mut ptb = ProgrammableTransactionBuilder::new();
+    let token_coin = take_coin(rpc, &mut ptb, sender, &token_type, amount_a).await?;
+    let sui_coin = take_coin(rpc, &mut ptb, sender, sui_type, 0).await?;
 
     let global = ptb.obj(rpc.object_arg(CETUS_GLOBAL_CONFIG, false).await?)?;
     let pool_raw = rpc.object_arg(pool, true).await?;
@@ -107,7 +114,8 @@ async fn try_open(
 
     let gas = select_gas(rpc, sender).await?;
     let gas_price = rpc.get_reference_gas_price().await?;
-    let tx_data = TransactionData::new_programmable(sender, vec![gas], ptb.finish(), 200_000_000, gas_price);
+    let tx_data =
+        TransactionData::new_programmable(sender, vec![gas], ptb.finish(), 200_000_000, gas_price);
     let sig = vault.sign_transaction(&tx_data);
     rpc.execute_or_dry_run(tx_data, sig, dry_run, None).await
 }
@@ -127,12 +135,15 @@ async fn take_coin(
     let first = coins.first().context("no coin")?;
     let object_ref = rpc.get_object_ref(&first.coin_object_id).await?;
     let arg = ptb.obj(ObjectArg::ImmOrOwnedObject(object_ref))?;
-    if amount > 0 {
-        let amt = ptb.pure(amount)?;
-        Ok(ptb.command(Command::SplitCoins(arg, vec![amt])))
-    } else {
-        Ok(arg)
+    if amount == 0 {
+        return Ok(arg);
     }
+    // Use whole coin when amount covers balance (avoids full-balance SplitCoins edge cases).
+    if amount as u128 >= first.balance {
+        return Ok(arg);
+    }
+    let amt = ptb.pure(amount)?;
+    Ok(ptb.command(Command::SplitCoins(arg, vec![amt])))
 }
 
 async fn select_gas(

@@ -17,6 +17,7 @@ use crate::bot::pool_shared::persist_pool_shared_version;
 use crate::bot::state::{BotStateStore, Dex};
 use crate::bot::token_type::{normalize_coin_type, parse_type_tag};
 use crate::dex::agg_swap::{clock_arg};
+use crate::dex::cetus_math::{self, LP_HUMAN_TOKENS};
 use crate::dex::turbos_contract::{self, MINT_DEADLINE_MS};
 use crate::dex::turbos_math;
 
@@ -28,9 +29,6 @@ const BLUEFIN_GLOBAL_CONFIG: &str =
     "0x03db251ba509a8d5d8777b6338836082335d93eecbdd09a11e190a1cff51c352";
 const SUI_TYPE: &str = "0x2::sui::SUI";
 
-const CETUS_TICK_LOWER: u32 = 37_680;
-const CETUS_TICK_UPPER: u32 = 69_120;
-const CETUS_TOKEN_FOR_LP: u64 = 1_000_000_000;
 const BLUEFIN_TICK_LOWER: u32 = 37_680;
 const BLUEFIN_TICK_UPPER: u32 = 69_120;
 const BLUEFIN_TOKEN_FOR_LP: u64 = 1_000_000_000;
@@ -356,6 +354,13 @@ impl SnipVaultClient {
         let sender = vault.address();
         let token = normalize_coin_type(token);
 
+        let pool_json = rpc.get_object_json(pool).await?;
+        let (tick_spacing, current_tick) = cetus_math::parse_pool_tick_state(&pool_json)?;
+        let (tick_lower_u32, tick_upper_u32) =
+            cetus_math::token_only_tick_range(current_tick, tick_spacing)?;
+        let decimals = rpc.get_coin_decimals(&token).await?;
+        let token_for_lp_amt = cetus_math::lp_target_raw(decimals, LP_HUMAN_TOKENS)?;
+
         let mut ptb = ProgrammableTransactionBuilder::new();
         let buy_amt = ptb.pure(buy_amount)?;
         let sui_coin = ptb.command(Command::SplitCoins(Argument::GasCoin, vec![buy_amt]));
@@ -366,9 +371,9 @@ impl SnipVaultClient {
         persist_pool_shared_version(store, pool, &pool_raw).await?;
         let pool_arg = ptb.obj(pool_raw)?;
         let partner = ptb.obj(rpc.object_arg(CETUS_PARTNER, true).await?)?;
-        let tick_lower = ptb.pure(CETUS_TICK_LOWER)?;
-        let tick_upper = ptb.pure(CETUS_TICK_UPPER)?;
-        let token_for_lp = ptb.pure(CETUS_TOKEN_FOR_LP)?;
+        let tick_lower = ptb.pure(tick_lower_u32)?;
+        let tick_upper = ptb.pure(tick_upper_u32)?;
+        let token_for_lp = ptb.pure(token_for_lp_amt)?;
         let clock = clock_arg(&mut ptb)?;
 
         ptb.programmable_move_call(

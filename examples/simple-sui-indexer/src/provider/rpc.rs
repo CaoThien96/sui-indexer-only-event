@@ -290,6 +290,21 @@ impl SuiRpcClient {
         Ok(coins)
     }
 
+    /// Fetch on-chain `CoinMetadata.decimals` for a coin type (`suix_getCoinMetadata`).
+    pub async fn get_coin_decimals(&self, coin_type: &str) -> Result<u8> {
+        let value = self
+            .rpc("suix_getCoinMetadata", json!([coin_type]))
+            .await?;
+        if value.is_null() {
+            bail!("CoinMetadata not found for {coin_type}");
+        }
+        let decimals = value
+            .get("decimals")
+            .context("CoinMetadata.decimals missing")?;
+        let d = json_as_u64(decimals)?;
+        u8::try_from(d).context("decimals out of u8 range")
+    }
+
     pub async fn get_reference_gas_price(&self) -> Result<u64> {
         let value = self.rpc("suix_getReferenceGasPrice", json!([])).await?;
         value
