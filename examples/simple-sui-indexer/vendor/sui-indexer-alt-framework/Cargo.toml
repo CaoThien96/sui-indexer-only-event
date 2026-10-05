@@ -8,6 +8,7 @@ edition = "2024"
 
 # Vendored from MystenLabs/sui (mainnet @ 1f6e1e6) with STREAMING_AUTH_BEARER
 # support for Alchemy / authenticated gRPC SubscribeCheckpoints.
+# Transitive sui-types bumped via Cargo.lock to mainnet@782577ca (Validity + SenderAllowance).
 
 [dependencies]
 anyhow = "1"
@@ -23,6 +24,8 @@ diesel_migrations = "2.3"
 futures = "0.3"
 http = "1"
 mysten-network = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
+sui-http = "0.3.1"
+tower = { version = "0.5", features = ["util"] }
 num_cpus = "1"
 prometheus = "0.14"
 object_store = { version = "0.13.0", features = ["aws", "gcp", "azure", "http"] }
@@ -47,7 +50,7 @@ sui-field-count = { git = "https://github.com/MystenLabs/sui.git", branch = "mai
 sui-futures = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
 sui-indexer-alt-framework-store-traits = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
 sui-indexer-alt-metrics = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
-sui-rpc = { git = "https://github.com/MystenLabs/sui-rust-sdk.git", rev = "5b41bc701525f1b94f1fe63008d4841bc6fb1065", features = ["unstable"] }
+sui-rpc = { git = "https://github.com/MystenLabs/sui-rust-sdk.git", rev = "618b6c8484a2394f73d9b5e21cce0ac228b2cf31", features = ["unstable"] }
 sui-types = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
 
 sui-pg-db = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet", optional = true }
