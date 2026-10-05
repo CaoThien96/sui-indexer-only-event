@@ -14,6 +14,8 @@ pub struct BotConfig {
     pub snip_lp_wait_ms: u64,
     /// When true, failed vault snip falls back to agg_swap + separate LP.
     pub snip_vault_fallback_agg: bool,
+    /// Nest `tx2PumpPct`: extra tick offset above/below spot for token-only LP (percent). Default `0`.
+    pub tx2_pump_pct: f64,
     pub min_pool_reserve_sui: u128,
     pub remove_reserve_threshold: u128,
     pub sell_buy_threshold: u128,
@@ -50,6 +52,7 @@ impl BotConfig {
             snip_delay_ms_max: env_u64("SNIP_DELAY_MS_MAX", 10_000),
             snip_lp_wait_ms: env_u64("SNIP_LP_WAIT_MS", 60_000),
             snip_vault_fallback_agg: env_bool("SNIP_VAULT_FALLBACK_AGG", true),
+            tx2_pump_pct: env_parse("TX2_PUMP_PCT", 0.0),
             min_pool_reserve_sui: env_u128("MIN_POOL_RESERVE_SUI", 10_000_000_000),
             remove_reserve_threshold: env_u128("REMOVE_RESERVE_THRESHOLD", 2_000_000_000),
             sell_buy_threshold: env_u128("SELL_BUY_THRESHOLD", 500_000_000),

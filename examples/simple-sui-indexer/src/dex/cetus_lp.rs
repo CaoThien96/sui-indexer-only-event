@@ -70,16 +70,27 @@ async fn try_open(
 
     let pool_json = rpc.get_object_json(pool).await?;
     let (tick_spacing, current_tick) = cetus_math::parse_pool_tick_state(&pool_json)?;
-    let (lower_tick, upper_tick) = cetus_math::token_only_tick_range(current_tick, tick_spacing)?;
+    let (coin_type_a, coin_type_b) = cetus_math::parse_pool_coin_types(&pool_json)?;
+    let token_norm = normalize_coin_type(&token_type);
+    let token_is_coin_a = token_norm == coin_type_a;
+    if !token_is_coin_a && token_norm != coin_type_b {
+        anyhow::bail!("token {token_norm} is neither coin_a={coin_type_a} nor coin_b={coin_type_b}");
+    }
+    let (lower_tick, upper_tick) = cetus_math::token_only_tick_range(
+        current_tick,
+        tick_spacing,
+        token_is_coin_a,
+        runtime.config.tx2_pump_pct,
+    )?;
 
-    let coins = rpc.get_coins(sender, &normalize_coin_type(&token_type)).await?;
+    let coins = rpc.get_coins(sender, &token_norm).await?;
     let first = coins.first().context("no token coin for LP")?;
-    let decimals = rpc.get_coin_decimals(&normalize_coin_type(&token_type)).await?;
+    let decimals = rpc.get_coin_decimals(&token_norm).await?;
     let target = cetus_math::lp_target_raw(decimals, LP_HUMAN_TOKENS)?;
     let amount_a = cetus_math::lp_amount_from_balance(first.balance, target)?;
 
     let mut ptb = ProgrammableTransactionBuilder::new();
-    let token_coin = take_coin(rpc, &mut ptb, sender, &token_type, amount_a).await?;
+    let token_coin = take_coin(rpc, &mut ptb, sender, &token_norm, amount_a).await?;
     let sui_coin = take_coin(rpc, &mut ptb, sender, sui_type, 0).await?;
 
     let global = ptb.obj(rpc.object_arg(CETUS_GLOBAL_CONFIG, false).await?)?;
@@ -90,24 +101,46 @@ async fn try_open(
     let upper = ptb.pure(upper_tick)?;
     let amount_a_arg = ptb.pure(amount_a)?;
     let zero = ptb.pure(0u64)?;
-    let flag = ptb.pure(true)?;
+    let fix_amount_a = ptb.pure(token_is_coin_a)?;
     let clock = clock_arg(&mut ptb)?;
+
+    // Type args must match on-chain Pool<A, B> order.
+    let (type_a, type_b, coin_arg_a, coin_arg_b, amt_a, amt_b) = if token_is_coin_a {
+        (
+            parse_type_tag(&coin_type_a)?,
+            parse_type_tag(&coin_type_b)?,
+            token_coin,
+            sui_coin,
+            amount_a_arg,
+            zero,
+        )
+    } else {
+        // Token is coin B: deposit token as B, zero A, fix_amount_a=false.
+        (
+            parse_type_tag(&coin_type_a)?,
+            parse_type_tag(&coin_type_b)?,
+            sui_coin,
+            token_coin,
+            zero,
+            amount_a_arg,
+        )
+    };
 
     ptb.programmable_move_call(
         CETUS_POOL_SCRIPT.parse()?,
         "pool_script_v2".parse()?,
         "open_position_with_liquidity_by_fix_coin".parse()?,
-        vec![parse_type_tag(&token_type)?, parse_type_tag(sui_type)?],
+        vec![type_a, type_b],
         vec![
             global,
             pool_obj,
             lower,
             upper,
-            token_coin,
-            sui_coin,
-            amount_a_arg,
-            zero,
-            flag,
+            coin_arg_a,
+            coin_arg_b,
+            amt_a,
+            amt_b,
+            fix_amount_a,
             clock,
         ],
     );

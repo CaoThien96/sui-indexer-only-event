@@ -785,6 +785,20 @@ nohup stdbuf -eL ../../target/release/rpc-service > rpc.log 2>&1 &
 echo $! > rpc.pid
 ```
 
+### Start in background without logs
+
+Stdout and stderr go to `/dev/null`. `RUST_LOG=off` so tracing does not format log lines.
+
+```bash
+cd examples/rpc-service
+export RUST_LOG=off
+
+nohup ../../target/release/rpc-service >/dev/null 2>&1 &
+
+echo $! > rpc.pid
+echo "Started PID $(cat rpc.pid), logs discarded"
+```
+
 Quick sanity check:
 
 ```bash

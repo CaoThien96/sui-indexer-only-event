@@ -356,8 +356,13 @@ impl SnipVaultClient {
 
         let pool_json = rpc.get_object_json(pool).await?;
         let (tick_spacing, current_tick) = cetus_math::parse_pool_tick_state(&pool_json)?;
-        let (tick_lower_u32, tick_upper_u32) =
-            cetus_math::token_only_tick_range(current_tick, tick_spacing)?;
+        // Vault Move API is `Pool<Token, SUI>` — meme is always coin A.
+        let (tick_lower_u32, tick_upper_u32) = cetus_math::token_only_tick_range(
+            current_tick,
+            tick_spacing,
+            true,
+            runtime.config.tx2_pump_pct,
+        )?;
         let decimals = rpc.get_coin_decimals(&token).await?;
         let token_for_lp_amt = cetus_math::lp_target_raw(decimals, LP_HUMAN_TOKENS)?;
 

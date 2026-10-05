@@ -73,6 +73,7 @@ pub async fn process_swap_old_token(
     let vault_addr = runtime.vault.address_string();
     if token.status == TokenStatus::Done && swap.maker != vault_addr {
         let telegram_msg = format_old_token_swap(
+            &token.symbol,
             swap.sui_amount,
             swap.token_amount,
             swap.is_buy,
