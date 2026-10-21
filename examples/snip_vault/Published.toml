@@ -4,9 +4,9 @@
 
 [published.mainnet]
 chain-id = "35834a8a"
-published-at = "0x8d3bd3646e11dc7aa0f8d267cef8f01bc75fc6feace9c726843ae37971111168"
+published-at = "0x8135afe5d76810202ff3e70a1c8827142fbda18b726698d163ca8b1d40ba67b7"
 original-id = "0x2d15e1ee3b73c591061f8f3172f2a118f84ecb9b469e18dbc96a4715abd0f6cc"
-version = 2
-toolchain-version = "1.76.0"
+version = 6
+toolchain-version = "1.81.1"
 build-config = { flavor = "sui", edition = "2024" }
 upgrade-capability = "0xa21ad89346a12518ae4123653fad6822dff559ccec16662d2182dce97a19b52b"
