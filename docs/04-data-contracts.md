@@ -12,7 +12,7 @@ Kafka topics, normalized schemas, and core database tables.
 | `dex.swap.raw.v1` | 1 | indexer | swap-normalizer | 7d |
 | `dex.pool.raw.v1` | 1 | indexer | catalog-worker | 7d |
 | `token.metadata.raw.v1` | 1 | indexer | catalog-worker | 7d |
-| `dex.swap.normalized.v1` | 2 | swap-normalizer | ohlc, volume, liquidity | 7d |
+| `dex.swap.normalized.v1` | 2 | swap-normalizer | volume-engine | 7d |
 | `coin.balance_change.v1` | 4 | balance-extractor | holder-aggregator, graph-builder | 14d |
 
 **Partition key:**
@@ -78,11 +78,17 @@ Produced by `swap-normalizer`. All downstream engines consume only this topic.
   "amount_out_raw": "101397162635",
   "amount_in_decimal": "2.230721817",
   "amount_out_decimal": "101.397162635",
+  "amount_base_raw": "101397162635",
+  "amount_quote_raw": "2230721817",
+  "amount_base_decimal": "101.397162635",
+  "amount_quote_decimal": "2.230721817",
   "fee_amount_raw": "223073",
   "a_to_b": false,
   "sqrt_price_before": "2735842178263405965",
   "sqrt_price_after": "2736053497612767632",
   "price_quote_per_base": "0.001234",
+  "price_usd_per_base": "0.000987",
+  "amount_usd": "2.20",
   "quote_coin_type": "0x2::sui::SUI",
   "base_coin_type": "0x...::coin::TOKEN",
   "vault_a_raw": "1318800564561393",
@@ -99,7 +105,8 @@ Produced by `swap-normalizer`. All downstream engines consume only this topic.
 
 **Price rule (frozen):**
 - `quote_coin_type` = SUI or USDC if pool contains either; else `coin_type_a` as quote
-- `price_quote_per_base` computed from `sqrt_price_after`, decimals, and `a_to_b`
+- `price_quote_per_base` computed from trade amounts (execution price)
+- `price_usd_per_base` / `amount_usd` enriched in `swap-normalizer` when quote is SUI/USDC and oracle data exists (`sui_usd_1m` for SUI quote, `1` for USDC quote); omitted for exotic quote pairs
 
 ---
 
@@ -253,24 +260,26 @@ CREATE TABLE swaps_fact (
 SELECT create_hypertable('swaps_fact', 'time');
 ```
 
-### `ohlc_1m`
+### `token_ohlc_usd_1m` … `token_ohlc_usd_24h`
+
+Token/USD OHLC hypertables (one per interval: `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `24h`). Written directly by **volume-engine** on each inserted swap with USD fields.
 
 ```sql
-CREATE TABLE ohlc_1m (
+CREATE TABLE token_ohlc_usd_1m (
   bucket              TIMESTAMPTZ NOT NULL,
-  pool_id             TEXT NOT NULL,
   base_coin_type      TEXT NOT NULL,
-  quote_coin_type     TEXT NOT NULL,
-  open                NUMERIC NOT NULL,
-  high                NUMERIC NOT NULL,
-  low                 NUMERIC NOT NULL,
-  close               NUMERIC NOT NULL,
-  volume_quote        NUMERIC NOT NULL,
+  open_usd            NUMERIC NOT NULL,
+  high_usd            NUMERIC NOT NULL,
+  low_usd             NUMERIC NOT NULL,
+  close_usd           NUMERIC NOT NULL,
+  volume_usd          NUMERIC NOT NULL,
   trade_count         INTEGER NOT NULL,
-  PRIMARY KEY (bucket, pool_id, base_coin_type, quote_coin_type)
+  PRIMARY KEY (bucket, base_coin_type)
 );
-SELECT create_hypertable('ohlc_1m', 'bucket');
+SELECT create_hypertable('token_ohlc_usd_1m', 'bucket');
 ```
+
+Higher intervals use the same column layout on `token_ohlc_usd_5m`, `token_ohlc_usd_15m`, `token_ohlc_usd_30m`, `token_ohlc_usd_1h`, `token_ohlc_usd_4h`, `token_ohlc_usd_24h`.
 
 ### `pool_liquidity`
 
@@ -291,7 +300,49 @@ SELECT create_hypertable('pool_liquidity', 'time');
 
 ## 9. ClickHouse tables (cold)
 
-Mirror `swaps_fact`, `ohlc_1m`, and (Phase 5) `transfer_edges`:
+Mirror `swaps_fact`, `token_ohlc_usd_*` (all intervals), and (Phase 5) `transfer_edges`.
+
+### `swaps_fact`
+
+```sql
+CREATE TABLE swaps_fact (
+  time DateTime64(3),
+  tx_digest String,
+  event_seq Int32,
+  protocol String,
+  pool_id String,
+  base_coin_type String,
+  quote_coin_type String,
+  amount_base String,
+  amount_quote String,
+  price_quote_per_base String,
+  fee_amount Nullable(String),
+  sender Nullable(String),
+  checkpoint_seq Int64
+) ENGINE = ReplacingMergeTree()
+ORDER BY (base_coin_type, time, tx_digest, event_seq, protocol);
+```
+
+### `token_ohlc_usd_1m` … `token_ohlc_usd_24h`
+
+```sql
+CREATE TABLE token_ohlc_usd_1m (
+  bucket DateTime64(3),
+  base_coin_type String,
+  open_usd String,
+  high_usd String,
+  low_usd String,
+  close_usd String,
+  volume_usd String,
+  trade_count Int32
+) ENGINE = ReplacingMergeTree()
+ORDER BY (base_coin_type, bucket);
+```
+
+Same layout for `token_ohlc_usd_5m` through `token_ohlc_usd_24h`.
+```
+
+### `transfer_edges` (Phase 5)
 
 ```sql
 CREATE TABLE transfer_edges (
@@ -321,6 +372,25 @@ ORDER BY (coin_type, ts, tx_digest);
 
 ## 11. API response shapes (Phase 2)
 
+### `GET /v1/tokens`
+
+Query: `q?` (substring on `coin_type`, `symbol`, `name`), `limit` (default 50, max 100), `cursor?` (`priority|first_seen_cp|coin_type`).
+
+```json
+{
+  "tokens": [
+    {
+      "coin_type": "0x2::sui::SUI",
+      "name": "Sui",
+      "symbol": "SUI",
+      "decimals": 9,
+      "image_url": null
+    }
+  ],
+  "next_cursor": "0|288461467|0x2::sui::SUI"
+}
+```
+
 ### `GET /v1/tokens/{coin_type}`
 
 ```json
@@ -340,3 +410,67 @@ ORDER BY (coin_type, ts, tx_digest);
 ```
 
 `holder_count` populated in Phase 4.
+
+### `GET /v1/tokens/{coin_type}/pools`
+
+```json
+{
+  "coin_type": "0x...::coin::TOKEN",
+  "pools": [
+    {
+      "pool_id": "0x...",
+      "protocol": "cetus",
+      "coin_type_a": "0x2::sui::SUI",
+      "coin_type_b": "0x...::coin::TOKEN",
+      "tvl_quote": "125000.5"
+    }
+  ]
+}
+```
+
+### `GET /v1/tokens/{coin_type}/ohlc`
+
+Query: `interval` = `1m|5m|15m|30m|1h|4h|24h`, `from`, `to` (ISO-8601). Hot path: TimescaleDB; cold path (> `HOT_STORAGE_DAYS`): ClickHouse `token_ohlc_usd_{interval}`.
+
+```json
+{
+  "coin_type": "0x...::coin::TOKEN",
+  "interval": "1h",
+  "bars": [
+    {
+      "bucket": "2026-06-21T10:00:00Z",
+      "open": "1.0",
+      "high": "1.2",
+      "low": "0.9",
+      "close": "1.1",
+      "volume_quote": "50000",
+      "trade_count": 42
+    }
+  ]
+}
+```
+
+`volume_quote` carries USD volume for token charts.
+
+### `GET /v1/tokens/{coin_type}/swaps`
+
+Query: `pool_id?`, `limit` (default 50, max 200), `cursor?` (opaque; last `time` + `tx_digest`).
+
+```json
+{
+  "coin_type": "0x...::coin::TOKEN",
+  "swaps": [
+    {
+      "time": "2026-06-21T10:15:00Z",
+      "tx_digest": "ABC...",
+      "event_seq": 0,
+      "protocol": "cetus",
+      "pool_id": "0x...",
+      "amount_base": "100",
+      "amount_quote": "0.5",
+      "price_quote_per_base": "0.005"
+    }
+  ],
+  "next_cursor": null
+}
+```
