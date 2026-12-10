@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use fastcrypto::hash::HashFunction;
-use fastcrypto::traits::{EncodeDecodeBase64, Signer};
+use fastcrypto::traits::Signer;
 use serde::Deserialize;
 use shared_crypto::intent::{Intent, IntentMessage};
 use std::fs;
@@ -51,13 +51,9 @@ impl VaultKeypair {
         let keypair = if secret.starts_with(SUI_PRIV_KEY_PREFIX) {
             SuiKeyPair::decode(secret).map_err(|e| anyhow::anyhow!("bech32 decode: {e}"))?
         } else {
-            SuiKeyPair::decode_base64(secret)
-                .or_else(|_| {
-                    let bytes =
-                        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, secret)?;
-                    SuiKeyPair::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("{e}"))
-                })
-                .map_err(|e| anyhow::anyhow!("base64 decode: {e}"))?
+            let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, secret)
+                .map_err(|e| anyhow::anyhow!("base64 decode: {e}"))?;
+            SuiKeyPair::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("keypair from_bytes: {e}"))?
         };
 
         let address = SuiAddress::from(&keypair.public());

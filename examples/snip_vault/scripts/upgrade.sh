@@ -19,9 +19,18 @@ if [[ ! -f Published.toml ]]; then
   exit 1
 fi
 
+extract_hex() {
+  # Prefer grep -oE; fall back to sed if needed.
+  if command -v grep >/dev/null 2>&1; then
+    grep -oE '0x[a-f0-9]{64}' | head -1 || true
+  else
+    sed -n 's/.*\(0x[a-f0-9]\{64\}\).*/\1/p' | head -1 || true
+  fi
+}
+
 UPGRADE_CAP="${UPGRADE_CAP:-}"
 if [[ -z "${UPGRADE_CAP}" ]]; then
-  UPGRADE_CAP="$(rg 'upgrade-capability' Published.toml -A1 | rg -o '0x[a-f0-9]{64}' | head -1 || true)"
+  UPGRADE_CAP="$(grep -A1 'upgrade-capability' Published.toml | extract_hex || true)"
 fi
 if [[ -z "${UPGRADE_CAP}" ]]; then
   echo "Set UPGRADE_CAP=0x... or ensure Published.toml has upgrade-capability." >&2
@@ -30,15 +39,27 @@ fi
 
 VAULT_ID="${SNIP_VAULT_OBJECT_ID:-}"
 ADMIN_CAP="${ADMIN_CAP:-}"
+# Set SKIP_DEPENDENCY_VERIFICATION=1 if Cetus/Bluefin pin different IntegerMate upgrades.
+SKIP_DEP_VERIFY="${SKIP_DEPENDENCY_VERIFICATION:-0}"
 
 echo "==> Building snip_vault (build-env=${BUILD_ENV})..."
 sui move build --build-env "${BUILD_ENV}"
 
-echo "==> Upgrading package (cap=${UPGRADE_CAP})..."
-UPGRADE_OUT="$(sui client upgrade --upgrade-capability "${UPGRADE_CAP}" --gas-budget "${GAS_BUDGET}" 2>&1)"
+UPGRADE_ARGS=(--upgrade-capability "${UPGRADE_CAP}" --gas-budget "${GAS_BUDGET}")
+if [[ "${SKIP_DEP_VERIFY}" == "1" || "${SKIP_DEP_VERIFY}" == "true" ]]; then
+  UPGRADE_ARGS+=(--skip-dependency-verification)
+  echo "==> Upgrading package (cap=${UPGRADE_CAP}, skip-dependency-verification)..."
+else
+  echo "==> Upgrading package (cap=${UPGRADE_CAP})..."
+fi
+UPGRADE_OUT="$(sui client upgrade "${UPGRADE_ARGS[@]}" 2>&1)"
 echo "$UPGRADE_OUT"
 
-PACKAGE_ID="$(echo "$UPGRADE_OUT" | rg -o 'PackageID: (0x[a-f0-9]+)' -m1 | awk '{print $2}' || true)"
+PACKAGE_ID="$(echo "$UPGRADE_OUT" | extract_hex | head -1 || true)"
+# Prefer an explicit PackageID line when present.
+if echo "$UPGRADE_OUT" | grep -q 'PackageID:'; then
+  PACKAGE_ID="$(echo "$UPGRADE_OUT" | grep -oE 'PackageID: 0x[a-f0-9]+' | head -1 | awk '{print $2}' || true)"
+fi
 echo ""
 echo "SNIP_VAULT_PACKAGE=${PACKAGE_ID:-<check Published.toml>}"
 

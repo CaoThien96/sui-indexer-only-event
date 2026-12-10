@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
@@ -16,22 +17,21 @@ use crate::bot::pool_shared::persist_pool_shared_version;
 use crate::bot::state::{BotStateStore, Dex};
 use crate::bot::token_type::{normalize_coin_type, parse_type_tag};
 use crate::dex::agg_swap::{clock_arg};
+use crate::dex::cetus_math::{self, LP_HUMAN_TOKENS};
 use crate::dex::turbos_contract::{self, MINT_DEADLINE_MS};
 use crate::dex::turbos_math;
-
-// #region agent log
-use crate::bot::debug_log::agent_log;
-// #endregion
 
 const CETUS_GLOBAL_CONFIG: &str =
     "0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f";
 const CETUS_PARTNER: &str =
     "0x639b5e433da31739e800cd085f356e64cae222966d0f1b11bd9dc76b322ff58b";
+const BLUEFIN_GLOBAL_CONFIG: &str =
+    "0x03db251ba509a8d5d8777b6338836082335d93eecbdd09a11e190a1cff51c352";
 const SUI_TYPE: &str = "0x2::sui::SUI";
 
-const CETUS_TICK_LOWER: u32 = 37_680;
-const CETUS_TICK_UPPER: u32 = 69_120;
-const CETUS_TOKEN_FOR_LP: u64 = 1_000_000_000;
+const BLUEFIN_TICK_LOWER: u32 = 37_680;
+const BLUEFIN_TICK_UPPER: u32 = 69_120;
+const BLUEFIN_TOKEN_FOR_LP: u64 = 1_000_000_000;
 const TURBOS_SLIPPAGE_PERCENT: u64 = 5;
 
 pub struct SnipVaultClient {
@@ -71,6 +71,19 @@ impl SnipVaultClient {
             }
             Dex::Turbos => {
                 self.sell_turbos(
+                    runtime,
+                    store,
+                    &token,
+                    pool,
+                    amount,
+                    dry_run,
+                    sell_detected_at,
+                    allow_pool_rpc_fallback,
+                )
+                .await
+            }
+            Dex::Bluefin => {
+                self.sell_bluefin(
                     runtime,
                     store,
                     &token,
@@ -206,6 +219,10 @@ impl SnipVaultClient {
                 self.snip_and_lp_turbos(runtime, store, token, pool, buy_amount, dry_run)
                     .await
             }
+            Dex::Bluefin => {
+                self.snip_and_lp_bluefin(runtime, store, token, pool, buy_amount, dry_run)
+                    .await
+            }
         }
     }
 
@@ -234,6 +251,83 @@ impl SnipVaultClient {
         .map(|(digest, _)| digest)
     }
 
+    pub async fn vault_token_balance(&self, runtime: &BotRuntime, token: &str) -> Result<u64> {
+        self.read_token_balance(runtime, token).await
+    }
+
+    pub async fn quote_sell_to_sui(
+        &self,
+        runtime: &BotRuntime,
+        store: Option<&BotStateStore>,
+        dex: Dex,
+        token: &str,
+        pool: &str,
+        amount: u64,
+        allow_pool_rpc_fallback: bool,
+    ) -> Result<u64> {
+        let rpc = &runtime.rpc;
+        let sender = runtime.vault.address();
+        let token = normalize_coin_type(token);
+        let tx_kind = match dex {
+            Dex::Cetus => {
+                let (ptb, _) = self
+                    .build_sell_cetus_ptb(
+                        runtime,
+                        store,
+                        &token,
+                        pool,
+                        amount,
+                        allow_pool_rpc_fallback,
+                    )
+                    .await?;
+                TransactionKind::ProgrammableTransaction(
+                    ptb.finish(),
+                )
+            }
+            Dex::Turbos => {
+                let (ptb, _) = self
+                    .build_sell_turbos_ptb(
+                        runtime,
+                        store,
+                        &token,
+                        pool,
+                        amount,
+                        allow_pool_rpc_fallback,
+                    )
+                    .await?;
+                TransactionKind::ProgrammableTransaction(
+                    ptb.finish(),
+                )
+            }
+            Dex::Bluefin => {
+                let (ptb, _) = self
+                    .build_sell_bluefin_ptb(
+                        runtime,
+                        store,
+                        &token,
+                        pool,
+                        amount,
+                        allow_pool_rpc_fallback,
+                    )
+                    .await?;
+                TransactionKind::ProgrammableTransaction(ptb.finish())
+            }
+        };
+        let value = rpc.dev_inspect_transaction_kind(sender, &tx_kind).await?;
+        let status = value
+            .pointer("/effects/status/status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        if status != "success" {
+            let err = value
+                .pointer("/effects/status/error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            bail!("quote sell devInspect failed: {err}");
+        }
+        extract_sui_out_from_events(&value, dex)
+    }
+
     async fn read_token_balance(&self, runtime: &BotRuntime, token: &str) -> Result<u64> {
         runtime
             .rpc
@@ -260,6 +354,18 @@ impl SnipVaultClient {
         let sender = vault.address();
         let token = normalize_coin_type(token);
 
+        let pool_json = rpc.get_object_json(pool).await?;
+        let (tick_spacing, current_tick) = cetus_math::parse_pool_tick_state(&pool_json)?;
+        // Vault Move API is `Pool<Token, SUI>` — meme is always coin A.
+        let (tick_lower_u32, tick_upper_u32) = cetus_math::token_only_tick_range(
+            current_tick,
+            tick_spacing,
+            true,
+            runtime.config.tx2_pump_pct,
+        )?;
+        let decimals = rpc.get_coin_decimals(&token).await?;
+        let token_for_lp_amt = cetus_math::lp_target_raw(decimals, LP_HUMAN_TOKENS)?;
+
         let mut ptb = ProgrammableTransactionBuilder::new();
         let buy_amt = ptb.pure(buy_amount)?;
         let sui_coin = ptb.command(Command::SplitCoins(Argument::GasCoin, vec![buy_amt]));
@@ -270,9 +376,9 @@ impl SnipVaultClient {
         persist_pool_shared_version(store, pool, &pool_raw).await?;
         let pool_arg = ptb.obj(pool_raw)?;
         let partner = ptb.obj(rpc.object_arg(CETUS_PARTNER, true).await?)?;
-        let tick_lower = ptb.pure(CETUS_TICK_LOWER)?;
-        let tick_upper = ptb.pure(CETUS_TICK_UPPER)?;
-        let token_for_lp = ptb.pure(CETUS_TOKEN_FOR_LP)?;
+        let tick_lower = ptb.pure(tick_lower_u32)?;
+        let tick_upper = ptb.pure(tick_upper_u32)?;
+        let token_for_lp = ptb.pure(token_for_lp_amt)?;
         let clock = clock_arg(&mut ptb)?;
 
         ptb.programmable_move_call(
@@ -329,23 +435,6 @@ impl SnipVaultClient {
         let amount_a_min = turbos_math::minimum_amount(amount_a, TURBOS_SLIPPAGE_PERCENT);
         let amount_b_min = turbos_math::minimum_amount(amount_b, TURBOS_SLIPPAGE_PERCENT);
         let deadline = deadline_ms(MINT_DEADLINE_MS)?;
-
-        // #region agent log
-        agent_log(
-            "H2",
-            "snip_vault.rs:snip_and_lp_turbos",
-            "ptb inputs",
-            serde_json::json!({
-                "buy_amount": buy_amount,
-                "amount_a": amount_a,
-                "amount_b": amount_b,
-                "gas_budget": self.gas_budget,
-                "dry_run": dry_run,
-                "coin_type_a": coin_type_a,
-                "coin_type_b": coin_type_b,
-            }),
-        );
-        // #endregion
 
         let mut ptb = ProgrammableTransactionBuilder::new();
         let buy_amt = ptb.pure(buy_amount)?;
@@ -404,6 +493,64 @@ impl SnipVaultClient {
             .map(|(digest, _)| digest)
     }
 
+    async fn snip_and_lp_bluefin(
+        &self,
+        runtime: &BotRuntime,
+        store: Option<&BotStateStore>,
+        token: &str,
+        pool: &str,
+        buy_amount: u64,
+        dry_run: bool,
+    ) -> Result<String> {
+        let rpc = &runtime.rpc;
+        let vault = &runtime.vault;
+        let sender = vault.address();
+        let token = normalize_coin_type(token);
+
+        let mut ptb = ProgrammableTransactionBuilder::new();
+        let buy_amt = ptb.pure(buy_amount)?;
+        let sui_coin = ptb.command(Command::SplitCoins(Argument::GasCoin, vec![buy_amt]));
+
+        let vault_arg = ptb.obj(rpc.object_arg(&self.vault_id.to_string(), true).await?)?;
+        let config = ptb.obj(rpc.object_arg(BLUEFIN_GLOBAL_CONFIG, false).await?)?;
+        let pool_raw = rpc.object_arg(pool, true).await?;
+        persist_pool_shared_version(store, pool, &pool_raw).await?;
+        let pool_arg = ptb.obj(pool_raw)?;
+        let tick_lower = ptb.pure(BLUEFIN_TICK_LOWER)?;
+        let tick_upper = ptb.pure(BLUEFIN_TICK_UPPER)?;
+        let token_for_lp = ptb.pure(BLUEFIN_TOKEN_FOR_LP)?;
+        let clock = clock_arg(&mut ptb)?;
+
+        ptb.programmable_move_call(
+            self.package,
+            "bluefin_ops".parse()?,
+            "snip_and_lp_bluefin".parse()?,
+            vec![parse_type_tag(&token)?],
+            vec![
+                vault_arg,
+                config,
+                pool_arg,
+                sui_coin,
+                tick_lower,
+                tick_upper,
+                token_for_lp,
+                clock,
+            ],
+        );
+
+        self.execute_ptb(
+            runtime,
+            sender,
+            ptb,
+            "snip_and_lp_bluefin",
+            dry_run,
+            false,
+            None,
+        )
+        .await
+        .map(|(digest, _)| digest)
+    }
+
     async fn sell_cetus(
         &self,
         runtime: &BotRuntime,
@@ -415,60 +562,18 @@ impl SnipVaultClient {
         sell_detected_at: Option<Instant>,
         allow_pool_rpc_fallback: bool,
     ) -> Result<(String, crate::dex::agg_swap::SwapExecMetrics)> {
-        use crate::bot::pool_shared::{pool_arg_for_sell, pool_arg_for_sell_with_fallback};
-
-        let rpc = &runtime.rpc;
         let vault = &runtime.vault;
         let sender = vault.address();
-        let token = normalize_coin_type(token);
-        let vault_id = self.vault_id.to_string();
-
-        let pool_arg = if allow_pool_rpc_fallback {
-            pool_arg_for_sell_with_fallback(store, rpc, pool, true).await?
-        } else {
-            pool_arg_for_sell(store.context("sell requires bot state store")?, pool).await?
-        };
-
-        let (vault_arg, config, partner) = tokio::try_join!(
-            rpc.object_arg_cached(&vault_id, true),
-            rpc.object_arg_cached(CETUS_GLOBAL_CONFIG, false),
-            rpc.object_arg_cached(CETUS_PARTNER, true),
-        )?;
-        // #region agent log
-        agent_log(
-            "H1",
-            "snip_vault.rs:sell_cetus",
-            "sell object args resolved",
-            serde_json::json!({
-                "partner_mutable": true,
-                "pool": pool,
-            }),
-        );
-        // #endregion
-
-        let mut ptb = ProgrammableTransactionBuilder::new();
-        let vault_arg = ptb.obj(vault_arg)?;
-        let config = ptb.obj(config)?;
-        let pool_arg = ptb.obj(pool_arg)?;
-        let partner = ptb.obj(partner)?;
-        let amount_arg = ptb.pure(amount)?;
-        let clock = clock_arg(&mut ptb)?;
-
-        let sui_out = ptb.programmable_move_call(
-            self.package,
-            "cetus_ops".parse()?,
-            "sell_cetus".parse()?,
-            vec![parse_type_tag(&token)?],
-            vec![
-                vault_arg,
-                config,
-                pool_arg,
-                partner,
-                amount_arg,
-                clock,
-            ],
-        );
-
+        let (mut ptb, sui_out) = self
+            .build_sell_cetus_ptb(
+                runtime,
+                store,
+                token,
+                pool,
+                amount,
+                allow_pool_rpc_fallback,
+            )
+            .await?;
         ptb.command(Command::MergeCoins(Argument::GasCoin, vec![sui_out]));
         self.execute_ptb(
             runtime,
@@ -493,11 +598,130 @@ impl SnipVaultClient {
         sell_detected_at: Option<Instant>,
         allow_pool_rpc_fallback: bool,
     ) -> Result<(String, crate::dex::agg_swap::SwapExecMetrics)> {
+        let vault = &runtime.vault;
+        let sender = vault.address();
+        let (mut ptb, sui_out) = self
+            .build_sell_turbos_ptb(
+                runtime,
+                store,
+                token,
+                pool,
+                amount,
+                allow_pool_rpc_fallback,
+            )
+            .await?;
+        ptb.command(Command::MergeCoins(Argument::GasCoin, vec![sui_out]));
+        self.execute_ptb(
+            runtime,
+            sender,
+            ptb,
+            "sell_turbos",
+            dry_run,
+            true,
+            sell_detected_at,
+        )
+            .await
+    }
+
+    async fn sell_bluefin(
+        &self,
+        runtime: &BotRuntime,
+        store: Option<&BotStateStore>,
+        token: &str,
+        pool: &str,
+        amount: u64,
+        dry_run: bool,
+        sell_detected_at: Option<Instant>,
+        allow_pool_rpc_fallback: bool,
+    ) -> Result<(String, crate::dex::agg_swap::SwapExecMetrics)> {
+        let vault = &runtime.vault;
+        let sender = vault.address();
+        let (mut ptb, sui_out) = self
+            .build_sell_bluefin_ptb(
+                runtime,
+                store,
+                token,
+                pool,
+                amount,
+                allow_pool_rpc_fallback,
+            )
+            .await?;
+        ptb.command(Command::MergeCoins(Argument::GasCoin, vec![sui_out]));
+        self.execute_ptb(
+            runtime,
+            sender,
+            ptb,
+            "sell_bluefin",
+            dry_run,
+            true,
+            sell_detected_at,
+        )
+        .await
+    }
+
+    async fn build_sell_cetus_ptb(
+        &self,
+        runtime: &BotRuntime,
+        store: Option<&BotStateStore>,
+        token: &str,
+        pool: &str,
+        amount: u64,
+        allow_pool_rpc_fallback: bool,
+    ) -> Result<(ProgrammableTransactionBuilder, Argument)> {
         use crate::bot::pool_shared::{pool_arg_for_sell, pool_arg_for_sell_with_fallback};
 
         let rpc = &runtime.rpc;
-        let vault = &runtime.vault;
-        let sender = vault.address();
+        let token = normalize_coin_type(token);
+        let vault_id = self.vault_id.to_string();
+
+        let pool_arg = if allow_pool_rpc_fallback {
+            pool_arg_for_sell_with_fallback(store, rpc, pool, true).await?
+        } else {
+            pool_arg_for_sell(store.context("sell requires bot state store")?, pool).await?
+        };
+
+        let (vault_arg, config, partner) = tokio::try_join!(
+            rpc.object_arg_cached(&vault_id, true),
+            rpc.object_arg_cached(CETUS_GLOBAL_CONFIG, false),
+            rpc.object_arg_cached(CETUS_PARTNER, true),
+        )?;
+        let mut ptb = ProgrammableTransactionBuilder::new();
+        let vault_arg = ptb.obj(vault_arg)?;
+        let config = ptb.obj(config)?;
+        let pool_arg = ptb.obj(pool_arg)?;
+        let partner = ptb.obj(partner)?;
+        let amount_arg = ptb.pure(amount)?;
+        let clock = clock_arg(&mut ptb)?;
+
+        let sui_out = ptb.programmable_move_call(
+            self.package,
+            "cetus_ops".parse()?,
+            "sell_cetus".parse()?,
+            vec![parse_type_tag(&token)?],
+            vec![
+                vault_arg,
+                config,
+                pool_arg,
+                partner,
+                amount_arg,
+                clock,
+            ],
+        );
+        Ok((ptb, sui_out))
+    }
+
+    async fn build_sell_turbos_ptb(
+        &self,
+        runtime: &BotRuntime,
+        store: Option<&BotStateStore>,
+        token: &str,
+        pool: &str,
+        amount: u64,
+        allow_pool_rpc_fallback: bool,
+    ) -> Result<(ProgrammableTransactionBuilder, Argument)> {
+        use crate::bot::pool_shared::{pool_arg_for_sell, pool_arg_for_sell_with_fallback};
+
+        let rpc = &runtime.rpc;
         let token = normalize_coin_type(token);
         let vault_id = self.vault_id.to_string();
 
@@ -534,18 +758,49 @@ impl SnipVaultClient {
             ],
             vec![vault_arg, pool_arg, versioned, amount_arg, clock],
         );
+        Ok((ptb, sui_out))
+    }
 
-        ptb.command(Command::MergeCoins(Argument::GasCoin, vec![sui_out]));
-        self.execute_ptb(
-            runtime,
-            sender,
-            ptb,
-            "sell_turbos",
-            dry_run,
-            true,
-            sell_detected_at,
-        )
-            .await
+    async fn build_sell_bluefin_ptb(
+        &self,
+        runtime: &BotRuntime,
+        store: Option<&BotStateStore>,
+        token: &str,
+        pool: &str,
+        amount: u64,
+        allow_pool_rpc_fallback: bool,
+    ) -> Result<(ProgrammableTransactionBuilder, Argument)> {
+        use crate::bot::pool_shared::{pool_arg_for_sell, pool_arg_for_sell_with_fallback};
+
+        let rpc = &runtime.rpc;
+        let token = normalize_coin_type(token);
+        let vault_id = self.vault_id.to_string();
+
+        let pool_arg = if allow_pool_rpc_fallback {
+            pool_arg_for_sell_with_fallback(store, rpc, pool, true).await?
+        } else {
+            pool_arg_for_sell(store.context("sell requires bot state store")?, pool).await?
+        };
+
+        let (vault_arg, config) = tokio::try_join!(
+            rpc.object_arg_cached(&vault_id, true),
+            rpc.object_arg_cached(BLUEFIN_GLOBAL_CONFIG, false),
+        )?;
+        let mut ptb = ProgrammableTransactionBuilder::new();
+        let vault_arg = ptb.obj(vault_arg)?;
+        let config = ptb.obj(config)?;
+        let pool_arg = ptb.obj(pool_arg)?;
+        let amount_arg = ptb.pure(amount)?;
+        let clock = clock_arg(&mut ptb)?;
+
+        let sui_out = ptb.programmable_move_call(
+            self.package,
+            "bluefin_ops".parse()?,
+            "sell_bluefin".parse()?,
+            vec![parse_type_tag(&token)?],
+            vec![vault_arg, config, pool_arg, amount_arg, clock],
+        );
+        Ok((ptb, sui_out))
     }
 
     async fn execute_ptb(
@@ -566,20 +821,6 @@ impl SnipVaultClient {
                 runtime.rpc.get_chain_identifier(),
             )?;
             let nonce = self.sell_nonce.fetch_add(1, Ordering::Relaxed);
-            // #region agent log
-            agent_log(
-                "H2",
-                "snip_vault.rs:execute_ptb",
-                "sell uses address balance gas",
-                serde_json::json!({
-                    "label": label,
-                    "fast_submit": fast_submit,
-                    "gas_price": gas_price,
-                    "current_epoch": current_epoch,
-                    "nonce": nonce,
-                }),
-            );
-            // #endregion
             let chain = ChainIdentifier::from_chain_short_id(&chain_id)
                 .context("unsupported chain identifier for address-balance gas")?;
             TransactionData::V1(TransactionDataV1 {
@@ -724,4 +965,67 @@ async fn select_gas_coin(
 
 pub fn try_load_vault_client() -> Result<Option<Arc<SnipVaultClient>>> {
     Ok(SnipVaultClient::from_env()?.map(Arc::new))
+}
+
+fn extract_sui_out_from_events(value: &Value, dex: Dex) -> Result<u64> {
+    let target_suffix = match dex {
+        Dex::Cetus => "CetusSold",
+        Dex::Turbos => "TurbosSold",
+        Dex::Bluefin => "BluefinSold",
+    };
+    let mut stack = vec![value];
+    while let Some(node) = stack.pop() {
+        match node {
+            Value::Object(map) => {
+                if let Some(events) = map.get("events").and_then(|v| v.as_array()) {
+                    for event in events {
+                        if let Some(sui_out) = event_sui_out_if_target(event, target_suffix)? {
+                            return Ok(sui_out);
+                        }
+                    }
+                }
+                for child in map.values() {
+                    stack.push(child);
+                }
+            }
+            Value::Array(arr) => {
+                for child in arr {
+                    stack.push(child);
+                }
+            }
+            _ => {}
+        }
+    }
+    bail!("quote sell devInspect did not emit {target_suffix}")
+}
+
+fn event_sui_out_if_target(event: &Value, target_suffix: &str) -> Result<Option<u64>> {
+    let type_name = event
+        .get("type")
+        .and_then(|v| v.as_str())
+        .or_else(|| event.get("eventType").and_then(|v| v.as_str()))
+        .unwrap_or_default();
+    if !type_name.contains(target_suffix) {
+        return Ok(None);
+    }
+    let fields = event
+        .get("parsedJson")
+        .or_else(|| event.get("parsed_json"))
+        .or_else(|| event.get("fields"))
+        .and_then(|v| v.as_object())
+        .context("missing parsed event fields")?;
+    let sui_out = fields
+        .get("sui_out")
+        .or_else(|| fields.get("suiOut"))
+        .context("missing sui_out field in sold event")?;
+    if let Some(v) = sui_out.as_u64() {
+        return Ok(Some(v));
+    }
+    if let Some(s) = sui_out.as_str() {
+        return s
+            .parse::<u64>()
+            .map(Some)
+            .context("parse sui_out from string");
+    }
+    bail!("unsupported sui_out format in sold event")
 }

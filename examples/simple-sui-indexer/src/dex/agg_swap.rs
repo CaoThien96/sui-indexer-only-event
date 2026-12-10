@@ -18,6 +18,8 @@ const AGG_PARTNER_CONFIG: &str =
     "0x639b5e433da31739e800cd085f356e64cae222966d0f1b11bd9dc76b322ff58b";
 const AGG_TURBOS_VERSION: &str =
     "0xf1cf0e81048df168ebeb1b8030fad24b3e0b53ae827c25053fff0779c1445b6f";
+const BLUEFIN_GLOBAL_CONFIG: &str =
+    "0x03db251ba509a8d5d8777b6338836082335d93eecbdd09a11e190a1cff51c352";
 const SUI_TYPE: &str = "0x2::sui::SUI";
 
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +109,10 @@ impl AggSwap {
             }
             Dex::Turbos => {
                 self.build_turbos_swap(&mut ptb, a2b, &normalized_token, pool, coin_arg)
+                    .await?
+            }
+            Dex::Bluefin => {
+                self.build_bluefin_swap(&mut ptb, a2b, &normalized_token, pool, coin_arg)
                     .await?
             }
         };
@@ -222,6 +228,28 @@ impl AggSwap {
                 parse_type_tag(&fee_type)?,
             ],
             vec![pool_arg, coins, clock, version],
+        ))
+    }
+
+    async fn build_bluefin_swap(
+        &self,
+        ptb: &mut ProgrammableTransactionBuilder,
+        a2b: bool,
+        token: &str,
+        pool: &str,
+        coins: Argument,
+    ) -> Result<Argument> {
+        let method = if a2b { "swap_a2b" } else { "swap_b2a" };
+        // Aggregator bluefin module takes &mut GlobalConfig.
+        let global = obj_arg(self.rpc.as_ref(), ptb, BLUEFIN_GLOBAL_CONFIG, true).await?;
+        let pool_arg = obj_arg(self.rpc.as_ref(), ptb, pool, true).await?;
+        let clock = clock_arg(ptb)?;
+        Ok(ptb.programmable_move_call(
+            parse_pkg(AGG_PACKAGE)?,
+            parse_ident("bluefin")?,
+            parse_ident(method)?,
+            vec![parse_type_tag(token)?, parse_type_tag(SUI_TYPE)?],
+            vec![global, pool_arg, coins, clock],
         ))
     }
 

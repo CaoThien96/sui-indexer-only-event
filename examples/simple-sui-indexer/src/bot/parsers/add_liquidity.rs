@@ -42,6 +42,29 @@ pub async fn parse_add_liquidity_for_snip(
                 reserve_sui,
             }))
         }
+        Dex::Bluefin => {
+            let Some(pool) = parsed_json.get("pool_id").and_then(|v| v.as_str()) else {
+                return Ok(None);
+            };
+            let reserve_sui = json_u128(parsed_json.get("coin_b_amount"));
+            if reserve_sui == 0 {
+                return Ok(None);
+            }
+            let Some(token) = rpc.get_pool_token_type(pool).await.ok() else {
+                return Ok(None);
+            };
+            if crate::bot::token_type::is_sui_coin_type(&token) {
+                return Ok(None);
+            }
+            let symbol = symbol_from_coin_type(&token);
+            let token = normalize_coin_type(&token);
+            Ok(Some(AddLiquiditySnipEvent {
+                pool: pool.to_string(),
+                token,
+                symbol,
+                reserve_sui,
+            }))
+        }
         Dex::Turbos => Ok(None),
     }
 }

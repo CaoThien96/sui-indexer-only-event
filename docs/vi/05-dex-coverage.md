@@ -61,14 +61,28 @@ Crate decode production: `crates/event-bindings/` (greenfield — chưa bắt đ
 |-----|---------|
 | Package (mainnet) | `0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267` |
 | Đường dẫn contract | `docs/contracts/bluefin-spot-contract-interface-main/` |
+| Crate decode (prod) | `crates/event-bindings` — ⬜ |
+| Tham khảo spike | `examples/simple-sui-indexer/event-bindings/` (`pkg_3492`, `events::*`) 🔬 |
 | Event mẫu | `events::AssetSwap` — xem [events.md](../../events.md) |
 
-| Event | Index | Decode | Kafka |
-|-------|-------|--------|-------|
-| `events::AssetSwap` | ⬜ | ⬜ | ⬜ |
-| Pool creation event | ⬜ | ⬜ | ⬜ |
+| Event | Spike | Prod decode | Prod Kafka |
+|-------|-------|-------------|------------|
+| `events::AssetSwap` | 🔬 | ⬜ | ⬜ |
+| `events::FlashSwap` | 🔬 | ⬜ | ⬜ |
+| `events::PoolCreated` | 🔬 | ⬜ | ⬜ |
+| `events::LiquidityProvided` | 🔬 | ⬜ | ⬜ |
+| `events::LiquidityRemoved` | 🔬 | ⬜ | ⬜ |
+| `events::PositionOpened` / `PositionClosed` | 🔬 | ⬜ | ⬜ |
+| `events::UserFeeCollected` / `ProtocolFeeCollected` / `UserRewardCollected` | 🔬 | ⬜ | ⬜ |
+| `events::UpdatePoolRewardEmissionEvent` | 🔬 | ⬜ | ⬜ |
+| `events::AdminCapTransferred` / `ProtocolFeeCapTransferred` | 🔬 | ⬜ | ⬜ |
 
-**Deliverable Phase 1 tuần 3.**
+Package gốc `0x3492…` định nghĩa các struct trên (event type live dùng package ID này). Các event admin/config mới hơn nằm trên upgrade package `0xd075…` — ngoài phạm vi prefix này.
+
+**Ví dụ env prefix:**
+```
+EVENT_TYPE_PREFIXES=...,0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267::
+```
 
 ---
 

@@ -50,8 +50,16 @@ path = "src/bin/vault_deposit.rs"
 name = "vault-withdraw"
 path = "src/bin/vault_withdraw.rs"
 
+[[bin]]
+name = "vault-scan"
+path = "src/bin/vault_scan.rs"
+
+[[bin]]
+name = "fund-address-balance"
+path = "src/bin/fund_address_balance.rs"
+
 [dependencies]
-sui-indexer-alt-framework = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
+sui-indexer-alt-framework = { path = "vendor/sui-indexer-alt-framework" }
 sui-indexer-alt-metrics = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
 prometheus = "0.14"
 event-bindings = { path = "event-bindings" }
@@ -73,7 +81,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 clickhouse = { version = "0.13", features = ["inserter"] }
 base64 = "0.22"
 shared-crypto = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet", package = "shared-crypto" }
-fastcrypto = { git = "https://github.com/MystenLabs/fastcrypto", rev = "0eea35ee442a798fb1f1e7c2f39dc021bd21dbc3" }
+fastcrypto = { git = "https://github.com/MystenLabs/fastcrypto", rev = "076bf5ad8cea140dc7cf5c5861c24a36acdf64ce" }
 sui-types = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet", package = "sui-types" }
 rand = "0.8"
 tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }

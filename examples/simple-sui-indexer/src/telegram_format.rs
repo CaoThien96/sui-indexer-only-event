@@ -131,19 +131,21 @@ pub fn format_add_liquidity_fail(symbol: &str, pool: &str, err: &str) -> String 
 }
 
 pub fn format_old_token_swap(
+    symbol: &str,
     sui_mist: u128,
     token_amount: u128,
     is_buy: bool,
     maker: &str,
     pool: &str,
 ) -> String {
+    let symbol = escape_markdown(symbol);
     let emojis = volume_emojis(sui_mist, is_buy);
     let sui = format_sui(sui_mist);
     let token = format_token_amount(token_amount);
     let short = short_address(maker);
     let account_url = suivision_account_url(maker);
     format!(
-        "{emojis}\n🔀 {sui} Sui ~ {token} Token 👥: [{short}]({account_url})\n💼: {}",
+        "{emojis}\n🔀 {sui} Sui ~ {token} {symbol} 👥: [{short}]({account_url})\n💼: {}",
         dex_link_markdown(pool)
     )
 }
@@ -221,6 +223,7 @@ mod tests {
     #[test]
     fn old_token_swap_buy_emojis() {
         let msg = format_old_token_swap(
+            "CONSO",
             12_870_000_000,
             240_642_534,
             true,
@@ -229,5 +232,6 @@ mod tests {
         );
         assert!(msg.starts_with("🐳"));
         assert!(msg.contains("12.87 Sui"));
+        assert!(msg.contains("CONSO"));
     }
 }

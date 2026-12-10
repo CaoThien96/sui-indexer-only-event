@@ -239,10 +239,18 @@ pub async fn query_events(
     client: &Client,
     params: QueryEventsParams,
 ) -> Result<Vec<PackageEventRow>> {
+    // Resolve cursor up front. ClickHouse rejects tuple compares against an empty
+    // scalar subquery (`INCORRECT_RESULT_OF_SCALAR_SUBQUERY`), so looking up the
+    // stream position first both avoids that and yields a clear -32602.
+    let cursor_pos = match &params.cursor {
+        Some(cursor) => Some(resolve_cursor_position(client, cursor).await?),
+        None => None,
+    };
+
     let fetch_limit = (params.limit + 1) as i64;
     let (sql, bind_count) = build_sql(
         &params.filter,
-        params.cursor.as_ref(),
+        cursor_pos.is_some(),
         params.descending,
         use_final_modifier(),
     );
@@ -265,32 +273,24 @@ pub async fn query_events(
         }
     }
 
-    if let Some(cursor) = &params.cursor {
-        query = query.bind(&cursor.tx_digest).bind(cursor.event_seq);
+    if let Some(pos) = cursor_pos {
+        query = query
+            .bind(pos.checkpoint_sequence_number)
+            .bind(pos.transaction_sequence_in_checkpoint)
+            .bind(pos.event_sequence_in_transaction);
     }
 
     query = query.bind(fetch_limit);
 
     debug_assert_eq!(
         bind_count,
-        count_binds(&params.filter, params.cursor.is_some())
+        count_binds(&params.filter, cursor_pos.is_some())
     );
 
     let rows = query
         .fetch_all::<PackageEventChRow>()
         .await
         .context("ClickHouse query failed")?;
-
-    if params.cursor.is_some() && rows.is_empty() {
-        let cursor = params.cursor.as_ref().expect("checked is_some");
-        if resolve_cursor_position(client, cursor).await.is_err() {
-            return Err(anyhow::anyhow!(
-                "cursor event not found: txDigest={} eventSeq={}",
-                cursor.tx_digest,
-                cursor.event_seq
-            ));
-        }
-    }
 
     Ok(rows.into_iter().map(PackageEventRow::from).collect())
 }
@@ -300,13 +300,14 @@ fn count_binds(filter: &EventFilter, has_cursor: bool) -> usize {
         EventFilter::MoveModule { .. } => 1,
         _ => 0,
     };
-    let cursor_binds = if has_cursor { 2 } else { 0 };
+    // checkpoint + tx index + event index
+    let cursor_binds = if has_cursor { 3 } else { 0 };
     filter_binds + cursor_binds + 1
 }
 
 fn build_sql(
     filter: &EventFilter,
-    cursor: Option<&EventIdCursor>,
+    has_cursor: bool,
     descending: bool,
     use_final: bool,
 ) -> (String, usize) {
@@ -317,16 +318,9 @@ fn build_sql(
         EventFilter::Sender(_) => "sender = ?",
     };
 
-    let cursor_clause = if cursor.is_some() {
+    let cursor_clause = if has_cursor {
         let op = if descending { "<" } else { ">" };
-        format!(
-            "AND ({STREAM_ORDER_COLS}) {op} (
-                SELECT {STREAM_ORDER_COLS}
-                FROM package_events
-                WHERE event_id_tx_digest = ? AND event_id_seq = ?
-                LIMIT 1
-            )"
-        )
+        format!("AND ({STREAM_ORDER_COLS}) {op} (?, ?, ?)")
     } else {
         String::new()
     };
@@ -347,7 +341,7 @@ fn build_sql(
          LIMIT ?"
     );
 
-    (sql, count_binds(filter, cursor.is_some()))
+    (sql, count_binds(filter, has_cursor))
 }
 
 #[cfg(test)]
@@ -398,51 +392,43 @@ mod tests {
     #[test]
     fn descending_sql_orders_by_stream_position_and_cursor() {
         let filter = EventFilter::MoveEventType("0x1::pool::SwapEvent".into());
-        let cursor = EventIdCursor {
-            tx_digest: "abc".into(),
-            event_seq: 5,
-        };
-        let (sql, binds) = build_sql(&filter, Some(&cursor), true, false);
+        let (sql, binds) = build_sql(&filter, true, true, false);
 
         assert!(sql.contains("FROM package_events "));
         assert!(!sql.contains("FINAL"));
         assert!(sql.contains("event_type = ?"));
         assert!(sql.contains(
-            "AND (checkpoint_sequence_number, transaction_sequence_in_checkpoint, event_sequence_in_transaction) < ("
+            "AND (checkpoint_sequence_number, transaction_sequence_in_checkpoint, event_sequence_in_transaction) < (?, ?, ?)"
         ));
-        assert!(sql.contains("WHERE event_id_tx_digest = ? AND event_id_seq = ?"));
+        assert!(!sql.contains("event_id_tx_digest = ?"));
         assert!(sql.contains(
             "ORDER BY checkpoint_sequence_number, transaction_sequence_in_checkpoint, event_sequence_in_transaction DESC"
         ));
-        assert_eq!(binds, 4);
+        assert_eq!(binds, 5);
     }
 
     #[test]
     fn ascending_sql_orders_forward_from_cursor() {
         let filter = EventFilter::Sender("0xsender".into());
-        let cursor = EventIdCursor {
-            tx_digest: "abc".into(),
-            event_seq: 1,
-        };
-        let (sql, binds) = build_sql(&filter, Some(&cursor), false, false);
+        let (sql, binds) = build_sql(&filter, true, false, false);
 
         assert!(sql.contains(
-            "AND (checkpoint_sequence_number, transaction_sequence_in_checkpoint, event_sequence_in_transaction) > ("
+            "AND (checkpoint_sequence_number, transaction_sequence_in_checkpoint, event_sequence_in_transaction) > (?, ?, ?)"
         ));
         assert!(sql.contains(
             "ORDER BY checkpoint_sequence_number, transaction_sequence_in_checkpoint, event_sequence_in_transaction ASC"
         ));
-        assert_eq!(binds, 4);
+        assert_eq!(binds, 5);
     }
 
     #[test]
     fn first_page_has_no_cursor_clause() {
         let filter = EventFilter::MoveEventType("0x1::pool::SwapEvent".into());
-        let (sql, binds) = build_sql(&filter, None, true, false);
+        let (sql, binds) = build_sql(&filter, false, true, false);
 
         assert!(sql.contains("FROM package_events "));
         assert!(sql.contains("event_type = ?"));
-        assert!(!sql.contains("event_id_tx_digest = ?"));
+        assert!(!sql.contains("(?, ?, ?)"));
         assert!(sql.contains("ORDER BY checkpoint_sequence_number"));
         assert_eq!(binds, 2);
     }
@@ -450,7 +436,7 @@ mod tests {
     #[test]
     fn final_modifier_is_optional() {
         let filter = EventFilter::MoveEventType("0x1::pool::SwapEvent".into());
-        let (sql, _) = build_sql(&filter, None, true, true);
+        let (sql, _) = build_sql(&filter, false, true, true);
         assert!(sql.contains("FROM package_events FINAL"));
     }
 }

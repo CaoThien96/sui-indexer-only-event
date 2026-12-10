@@ -290,6 +290,21 @@ impl SuiRpcClient {
         Ok(coins)
     }
 
+    /// Fetch on-chain `CoinMetadata.decimals` for a coin type (`suix_getCoinMetadata`).
+    pub async fn get_coin_decimals(&self, coin_type: &str) -> Result<u8> {
+        let value = self
+            .rpc("suix_getCoinMetadata", json!([coin_type]))
+            .await?;
+        if value.is_null() {
+            bail!("CoinMetadata not found for {coin_type}");
+        }
+        let decimals = value
+            .get("decimals")
+            .context("CoinMetadata.decimals missing")?;
+        let d = json_as_u64(decimals)?;
+        u8::try_from(d).context("decimals out of u8 range")
+    }
+
     pub async fn get_reference_gas_price(&self) -> Result<u64> {
         let value = self.rpc("suix_getReferenceGasPrice", json!([])).await?;
         value
@@ -397,6 +412,21 @@ impl SuiRpcClient {
             .context("token_balance return value missing")?;
         let raw = parse_devinspect_return_bytes(return_entry).context("return value bytes")?;
         bcs::from_bytes::<u64>(&raw).context("decode u64 return")
+    }
+
+    /// Run `sui_devInspectTransactionBlock` for an already-built PTB kind.
+    pub async fn dev_inspect_transaction_kind(
+        &self,
+        sender: SuiAddress,
+        tx_kind: &TransactionKind,
+    ) -> Result<Value> {
+        let tx_bytes = bcs::to_bytes(tx_kind)?;
+        let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &tx_bytes);
+        self.rpc(
+            "sui_devInspectTransactionBlock",
+            json!([sender.to_string(), b64, Value::Null, Value::Null]),
+        )
+        .await
     }
 
     /// Simulate a PTB without submitting (no signature required).

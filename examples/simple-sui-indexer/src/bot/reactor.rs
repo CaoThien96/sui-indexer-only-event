@@ -4,9 +4,8 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::{debug, info};
 
-use crate::bot::cleanup::spawn_processed_swaps_cleanup;
+use crate::bot::cleanup::spawn_bot_ttl_cleanup;
 use crate::bot::config::{BotConfig, BotRuntime};
-use crate::bot::debug_log::agent_log;
 use crate::bot::event_types;
 use crate::bot::parsers::{find_initial_pool_candidates, parse_swap};
 use crate::bot::sell::process_swap_old_token;
@@ -78,11 +77,15 @@ impl BotReactor {
             };
 
             let result = match ctx.event_type.as_str() {
-                t if t == event_types::cetus_swap() || t == event_types::turbos_swap() => {
+                t if t == event_types::cetus_swap()
+                    || t == event_types::turbos_swap()
+                    || t == event_types::bluefin_swap() =>
+                {
                     self.handle_swap(dex, &ctx).await
                 }
-                t if t == event_types::cetus_remove_liquidity()
-                    || t == event_types::turbos_remove_liquidity() =>
+                t if event_types::is_cetus_remove_liquidity(t)
+                    || t == event_types::turbos_remove_liquidity()
+                    || t == event_types::bluefin_remove_liquidity() =>
                 {
                     self.handle_remove_liquidity(dex, &ctx).await
                 }
@@ -123,18 +126,6 @@ impl BotReactor {
             if candidate.reserve_sui <= config.min_pool_reserve_sui
                 || config.is_blacklisted(&candidate.token)
             {
-                agent_log(
-                    "H1",
-                    "reactor.rs:handle_initial_pools:skip",
-                    "skip initial pool reserve/blacklist",
-                    serde_json::json!({
-                        "tx_digest": events[0].tx_digest,
-                        "pool": candidate.pool,
-                        "token": candidate.token,
-                        "reserve_sui": candidate.reserve_sui.to_string(),
-                        "min_pool_reserve_sui": config.min_pool_reserve_sui.to_string(),
-                    }),
-                );
                 debug!(
                     token = %candidate.token,
                     reserve = candidate.reserve_sui,
@@ -172,16 +163,11 @@ impl BotReactor {
                     &ctx.event_type,
                 )
                 .await?;
-            let liquidity_event_type = if candidate.dex == Dex::Cetus {
-                event_types::cetus_add_liquidity()
-            } else {
-                event_types::turbos_mint_liquidity()
-            };
             self.store
                 .insert_processed_event(
                     &ctx.tx_digest,
                     &candidate.liquidity_event_seq.to_string(),
-                    &liquidity_event_type,
+                    &candidate.liquidity_event_type,
                 )
                 .await?;
         }
@@ -223,21 +209,6 @@ impl BotReactor {
             )
             .await?;
 
-        agent_log(
-            "H4",
-            "reactor.rs:try_schedule_snip",
-            "scheduling snip",
-            serde_json::json!({
-                "tx_digest": ctx.tx_digest,
-                "event_seq": ctx.event_seq,
-                "source": source,
-                "pool": pool,
-                "token": token,
-                "symbol": symbol,
-                "reserve": reserve.to_string(),
-            }),
-        );
-
         info!(
             token = %token,
             pool = %pool,
@@ -265,7 +236,12 @@ impl BotReactor {
 
     async fn handle_remove_liquidity(&self, dex: Dex, ctx: &BotEventContext) -> Result<()> {
         let config = &self.runtime.config;
-        let Some(pool_id) = ctx.parsed_json.get("pool").and_then(|v| v.as_str()) else {
+        let Some(pool_id) = ctx
+            .parsed_json
+            .get("pool_id")
+            .or_else(|| ctx.parsed_json.get("pool"))
+            .and_then(|v| v.as_str())
+        else {
             return Ok(());
         };
 
@@ -316,9 +292,10 @@ pub async fn try_init_reactor(database_url: &str) -> Result<Option<Arc<BotReacto
         .await?
         .context("BOT_ENABLED but runtime init failed")?;
     let store = Arc::new(BotStateStore::connect(database_url).await?);
-    spawn_processed_swaps_cleanup(
+    spawn_bot_ttl_cleanup(
         Arc::clone(&store),
         runtime.config.processed_swaps_ttl_days,
+        runtime.config.processed_events_ttl_hours,
         runtime.config.cleanup_interval_secs,
     );
     Ok(Some(BotReactor::new(runtime, store)))

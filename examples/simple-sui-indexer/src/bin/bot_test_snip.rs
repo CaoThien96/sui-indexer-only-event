@@ -67,7 +67,8 @@ fn parse_dex(s: &str) -> Result<Dex> {
     match s.to_ascii_lowercase().as_str() {
         "cetus" => Ok(Dex::Cetus),
         "turbos" => Ok(Dex::Turbos),
-        other => bail!("unknown dex '{other}' (use cetus or turbos)"),
+        "bluefin" => Ok(Dex::Bluefin),
+        other => bail!("unknown dex '{other}' (use cetus, turbos, or bluefin)"),
     }
 }
 

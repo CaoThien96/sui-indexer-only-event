@@ -74,6 +74,14 @@ mod tests {
             &format!("{PKG}::pool::RemoveLiquidityEvent"),
             &module_prefix
         ));
+        assert!(matches_prefix(
+            &format!("{PKG}::pool::AddLiquidityV2Event"),
+            &module_prefix
+        ));
+        assert!(matches_prefix(
+            &format!("{PKG}::pool::RemoveLiquidityV2Event"),
+            &module_prefix
+        ));
         assert!(!matches_prefix(
             &format!("{PKG}::pool_factory::PoolCreatedEvent"),
             &module_prefix
