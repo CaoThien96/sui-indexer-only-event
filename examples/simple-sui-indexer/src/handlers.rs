@@ -88,16 +88,15 @@ impl Processor for EventTypeHandler {
                                 .decode_errors
                                 .with_label_values(&[&event_type_str])
                                 .inc();
-                            telegram_notify::notify_processor_error(
-                                Self::NAME,
-                                checkpoint_seq,
-                                &event_type_str,
-                                &tx_digest,
-                                event_idx,
-                                &error.to_string(),
-                            )
-                            .await;
-                            return Err(error);
+                            tracing::warn!(
+                                checkpoint = checkpoint_seq,
+                                tx_digest = %tx_digest,
+                                event_seq = event_idx,
+                                event_type = %event_type_str,
+                                error = %error,
+                                "Skipping event: decode failed"
+                            );
+                            continue;
                         }
                     };
 
