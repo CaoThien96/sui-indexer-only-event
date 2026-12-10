@@ -54,6 +54,10 @@ path = "src/bin/vault_withdraw.rs"
 name = "vault-scan"
 path = "src/bin/vault_scan.rs"
 
+[[bin]]
+name = "fund-address-balance"
+path = "src/bin/fund_address_balance.rs"
+
 [dependencies]
 sui-indexer-alt-framework = { path = "vendor/sui-indexer-alt-framework" }
 sui-indexer-alt-metrics = { git = "https://github.com/MystenLabs/sui.git", branch = "mainnet" }
